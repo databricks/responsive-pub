@@ -96,66 +96,34 @@ class LocalRemoteKvIterator<K extends Comparable<K>> implements KeyValueIterator
   }
 
   private KeyValue<K, byte[]> advance() {
-    if (!remote.hasNext() && !buffered.hasNext()) {
-      // this base case is when we've exhausted
-      // both iterators and there's nothing left
-      // to return
-      return null;
-    }
-
-    if (!remote.hasNext()) {
-      // we just keep cracking along the cached
-      // iterator, ignoring tombstones as we won't
-      // need to use them
-      final KeyValue<K, Result<K>> result = buffered.next();
-      if (result.value.isTombstone) {
-        return advance();
+    while (remote.hasNext() || buffered.hasNext()) {
+      if (!remote.hasNext()) {
+        final KeyValue<K, Result<K>> result = buffered.next();
+        if (!result.value.isTombstone) {
+          return new KeyValue<>(result.key, result.value.value);
+        }
+        continue;
       }
-      return new KeyValue<>(result.key, result.value.value);
-    }
 
-    if (!buffered.hasNext()) {
-      // we can just return values from the remote
-      return remote.next();
-    }
-
-    // both iterators have another value to return
-    // choose the smaller of the two
-    K cachedKey = buffered.peekNextKey();
-    K remoteKey = remote.peekNextKey();
-
-    if (remoteKey.compareTo(cachedKey) < 0) {
-      // if the remote is smaller, we can just immediately
-      // return that
-      return remote.next();
-    } else if (remoteKey.compareTo(cachedKey) == 0) {
-
-      if (retainDuplicates) {
-        // if keys are the same and duplicates are allowed, then we'll need to
-        // return both of them eventually. We choose to return the remote one
-        // here but it's arbitrary since the order isn't defined, and we'll
-        // return the cached one in the next iteration (or once we run out of
-        // remote ones since there can be multiple of them)
+      if (!buffered.hasNext()) {
         return remote.next();
-      } else {
-        // otherwise if they're the same, then there are two options:
-        // (1) the value is a tombstone, in which case we
-        // discard both keys and move on or (2) the cached
-        // value is more recent, so we return that and advance
-        // both - either way, the value from remote.next()
-        // should not be returned
+      }
+
+      final K cachedKey = buffered.peekNextKey();
+      final K remoteKey = remote.peekNextKey();
+      final int comparison = remoteKey.compareTo(cachedKey);
+      if (comparison < 0 || (comparison == 0 && retainDuplicates)) {
+        return remote.next();
+      } else if (comparison == 0) {
+        // The buffered value supersedes the remote value, including for tombstones.
         remote.next();
       }
-    }
 
-    // return the buffered value, unless it is a tombstone
-    // that doesn't exist in remote - in which case we
-    // should move on
-    final KeyValue<K, Result<K>> result = buffered.next();
-    if (result.value.isTombstone) {
-      return advance();
-    } else {
-      return new KeyValue<>(result.key, result.value.value);
+      final KeyValue<K, Result<K>> result = buffered.next();
+      if (!result.value.isTombstone) {
+        return new KeyValue<>(result.key, result.value.value);
+      }
     }
+    return null;
   }
 }

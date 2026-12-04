@@ -13,8 +13,14 @@
 package dev.responsive.kafka.internal.stores;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.responsive.kafka.internal.utils.Result;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.kafka.common.utils.Bytes;
@@ -185,6 +191,86 @@ public class LocalRemoteKvIteratorTest {
     // Then:
     assertThat(flushed, Matchers.hasSize(3));
     assertThat(flushed, Matchers.hasItems(k1, k2, k3));
+  }
+
+  @Test
+  public void shouldSkipLongLocalOnlyTombstoneRun() {
+    final List<Bytes> keys = new ArrayList<>();
+    final List<Result<Bytes>> values = new ArrayList<>();
+    for (int i = 0; i < 100_000; i++) {
+      final Bytes key = intKey(i);
+      keys.add(key);
+      values.add(Result.tombstone(key, TIMESTAMP));
+    }
+    final var iterator = new LocalRemoteKvIterator<>(
+        new TestKvIterator<>(keys, values), new TestKvIterator<>(List.of(), List.of()));
+
+    assertFalse(iterator.hasNext());
+    assertFalse(iterator.hasNext());
+    assertNull(iterator.next());
+    iterator.close();
+  }
+
+  @Test
+  public void shouldSkipLongMixedTombstoneRunAndPreservePeekAndOrder() {
+    final byte[] localValue = {1};
+    final byte[] remoteValue = {2};
+    final List<Bytes> keys = new ArrayList<>();
+    final List<Result<Bytes>> values = new ArrayList<>();
+    final List<Bytes> remoteKeys = new ArrayList<>();
+    final List<byte[]> remoteValues = new ArrayList<>();
+    for (int i = 0; i < 100_000; i++) {
+      final Bytes key = intKey(i);
+      keys.add(key);
+      values.add(Result.tombstone(key, TIMESTAMP));
+      if (i % 2 == 0) {
+        remoteKeys.add(key);
+        remoteValues.add(remoteValue);
+      }
+    }
+    final Bytes localKey = intKey(100_000);
+    final Bytes remoteKey = intKey(100_001);
+    keys.add(localKey);
+    values.add(Result.value(localKey, localValue, TIMESTAMP));
+    remoteKeys.add(remoteKey);
+    remoteValues.add(remoteValue);
+    final var iterator = new LocalRemoteKvIterator<>(
+        new TestKvIterator<>(keys, values), new TestKvIterator<>(remoteKeys, remoteValues));
+
+    assertTrue(iterator.hasNext());
+    assertEquals(localKey, iterator.peekNextKey());
+    assertEquals(localKey, iterator.peekNextKey());
+    assertTrue(iterator.hasNext());
+    final var local = iterator.next();
+    assertEquals(localKey, local.key);
+    assertArrayEquals(localValue, local.value);
+    iterator.close();
+    assertEquals(remoteKey, iterator.peekNextKey());
+    final var remote = iterator.next();
+    assertEquals(remoteKey, remote.key);
+    assertArrayEquals(remoteValue, remote.value);
+    assertFalse(iterator.hasNext());
+  }
+
+  @Test
+  public void shouldPreserveRemoteDuplicatesBeforeLocalTombstone() {
+    final Bytes key = intKey(0);
+    final Bytes nextKey = intKey(1);
+    final byte[] value = {3};
+    final var iterator = new LocalRemoteKvIterator<>(
+        new TestKvIterator<>(List.of(key), List.of(Result.tombstone(key, TIMESTAMP))),
+        new TestKvIterator<>(List.of(key, key, nextKey), List.of(value, value, value)),
+        true);
+
+    assertEquals(key, iterator.peekNextKey());
+    assertEquals(key, iterator.next().key);
+    assertEquals(key, iterator.next().key);
+    assertEquals(nextKey, iterator.next().key);
+    assertFalse(iterator.hasNext());
+  }
+
+  private static Bytes intKey(final int value) {
+    return Bytes.wrap(ByteBuffer.allocate(Integer.BYTES).putInt(value).array());
   }
 
   private static class TestKvIterator<T> implements KeyValueIterator<Bytes, T> {
