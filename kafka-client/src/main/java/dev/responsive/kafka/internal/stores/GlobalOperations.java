@@ -24,7 +24,10 @@ import dev.responsive.kafka.internal.metrics.ResponsiveRestoreListener;
 import dev.responsive.kafka.internal.utils.SessionClients;
 import java.util.Collection;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.Serializer;
@@ -37,6 +40,7 @@ public class GlobalOperations implements KeyValueOperations {
 
   private static final long ALL_VALID_TS = -1L; // Global stores don't support TTL
   private static final int IGNORED_PARTITION = -1; // Global stores ignored partitions
+  private static final AtomicLong LAST_WRITE_TIMESTAMP = new AtomicLong(Long.MIN_VALUE);
 
   private final String storeName;
   private final TopicPartition changelog;
@@ -45,6 +49,8 @@ public class GlobalOperations implements KeyValueOperations {
   private final GlobalProcessorContextImpl context;
   private final CassandraClient client;
   private final CassandraFactTable table;
+  private final LongSupplier clockMicros;
+  private final AtomicLong lastWriteTimestamp;
 
   public static GlobalOperations create(
       final StateStoreContext storeContext,
@@ -92,17 +98,56 @@ public class GlobalOperations implements KeyValueOperations {
       final CassandraClient client,
       final CassandraFactTable table
   ) {
+    this(storeName, changelog, restoreListener, context, client, table,
+        () -> TimeUnit.MILLISECONDS.toMicros(System.currentTimeMillis()), LAST_WRITE_TIMESTAMP);
+  }
+
+  // Visible for testing
+  GlobalOperations(
+      final String storeName,
+      final TopicPartition changelog,
+      final ResponsiveRestoreListener restoreListener,
+      final GlobalProcessorContextImpl context,
+      final CassandraClient client,
+      final CassandraFactTable table,
+      final LongSupplier clockMicros
+  ) {
+    this(storeName, changelog, restoreListener, context, client, table, clockMicros,
+        new AtomicLong(Long.MIN_VALUE));
+  }
+
+  // Visible for testing
+  GlobalOperations(
+      final String storeName,
+      final TopicPartition changelog,
+      final ResponsiveRestoreListener restoreListener,
+      final GlobalProcessorContextImpl context,
+      final CassandraClient client,
+      final CassandraFactTable table,
+      final LongSupplier clockMicros,
+      final AtomicLong lastWriteTimestamp
+  ) {
     this.storeName = storeName;
     this.changelog = changelog;
     this.restoreListener = restoreListener;
     this.context = context;
     this.client = client;
     this.table = table;
+    this.clockMicros = clockMicros;
+    this.lastWriteTimestamp = lastWriteTimestamp;
+  }
+
+  // Capture before remote calls so a delayed write cannot supersede a later captured write.
+  // This is not a fence: pauses before capture, clock skew and tombstone GC still matter.
+  private long nextWriteTimestamp() {
+    final long nowMicros = clockMicros.getAsLong();
+    return lastWriteTimestamp.updateAndGet(previous -> Math.max(nowMicros, previous + 1));
   }
 
   @Override
   public void put(final Bytes key, final byte[] value) {
-    put(key, value, context.partition(), context.offset(), context.timestamp());
+    final long writeTimestamp = nextWriteTimestamp();
+    put(key, value, context.partition(), context.offset(), context.timestamp(), writeTimestamp);
   }
 
   private void put(
@@ -110,21 +155,29 @@ public class GlobalOperations implements KeyValueOperations {
       final byte[] value,
       final int partition,
       final long offset,
-      final long timestamp
+      final long timestamp,
+      final long writeTimestamp
   ) {
-    client.execute(table.insert(IGNORED_PARTITION, key, value, timestamp));
-    client.execute(table.setOffset(partition, offset));
+    client.execute(table.insert(IGNORED_PARTITION, key, value, timestamp)
+        .setQueryTimestamp(writeTimestamp));
+    client.execute(table.setOffset(partition, offset).setQueryTimestamp(writeTimestamp));
   }
 
   @Override
   public byte[] delete(final Bytes key) {
-    return delete(key, context.partition(), context.offset());
+    final long writeTimestamp = nextWriteTimestamp();
+    return delete(key, context.partition(), context.offset(), writeTimestamp);
   }
 
-  private byte[] delete(final Bytes key, final int partition, final long offset) {
+  private byte[] delete(
+      final Bytes key,
+      final int partition,
+      final long offset,
+      final long writeTimestamp
+  ) {
     final byte[] bytes = get(key);
-    client.execute(table.delete(IGNORED_PARTITION, key));
-    client.execute(table.setOffset(partition, offset));
+    client.execute(table.delete(IGNORED_PARTITION, key).setQueryTimestamp(writeTimestamp));
+    client.execute(table.setOffset(partition, offset).setQueryTimestamp(writeTimestamp));
     return bytes;
   }
 
@@ -174,6 +227,7 @@ public class GlobalOperations implements KeyValueOperations {
   @Override
   public void restoreBatch(final Collection<ConsumerRecord<byte[], byte[]>> records) {
     for (final var rec : records) {
+      final long writeTimestamp = nextWriteTimestamp();
       // We should consider using the same strategy we use in the
       // ResponsiveRestoreConsumer and just seek to where we need to
       // start from instead of skipping records - this is just less wiring
@@ -184,17 +238,15 @@ public class GlobalOperations implements KeyValueOperations {
       final int partition = rec.partition();
       final long offset = table.lastWrittenOffset(partition);
       if (rec.offset() < offset) {
-        // ignore records that have already been processed - race conditions
-        // are not important since the worst case we'll have just not written
-        // the last record, which we just re-process here (we update the offset
-        // after each write to remote)
+        // The check does not fence concurrent writers; it only avoids replaying older records.
         continue;
       }
 
       if (rec.value() == null) {
-        delete(new Bytes(rec.key()), rec.partition(), rec.offset());
+        delete(new Bytes(rec.key()), rec.partition(), rec.offset(), writeTimestamp);
       } else {
-        put(new Bytes(rec.key()), rec.value(), rec.partition(), rec.offset(), rec.timestamp());
+        put(new Bytes(rec.key()), rec.value(), rec.partition(), rec.offset(), rec.timestamp(),
+            writeTimestamp);
       }
     }
   }
