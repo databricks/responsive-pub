@@ -170,7 +170,6 @@ public class ResponsiveTopologyTestDriver extends TopologyTestDriverAccessor {
     final SessionClients sessionClients = new SessionClients(
         Optional.empty(),
         Optional.of(client),
-        Optional.empty(),
         StorageBackend.CASSANDRA,
         client.mockAdmin()
     );

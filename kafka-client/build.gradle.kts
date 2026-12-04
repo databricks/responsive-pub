@@ -28,51 +28,9 @@ import java.io.ByteArrayOutputStream
  * limitations under the License.
  */
 
-import com.google.protobuf.gradle.id
-
-buildscript {
-    dependencies {
-        classpath("com.google.protobuf:protobuf-gradle-plugin:0.9.4")
-    }
-}
-
 plugins {
     id("responsive.java-library-conventions")
     id("java")
-    id("com.google.protobuf").version("0.9.4")
-}
-
-sourceSets {
-    main {
-        proto {
-            srcDir("src/main/external-protos/rs3/proto")
-        }
-    }
-}
-
-protobuf {
-    protoc {
-        artifact = "com.google.protobuf:protoc:3.25.5"
-    }
-
-    plugins {
-        id("grpc") {
-            artifact = "io.grpc:protoc-gen-grpc-java:${libs.versions.grpc.orNull}"
-        }
-    }
-
-    generateProtoTasks {
-        all().forEach {
-            it.plugins {
-                // Apply the "grpc" plugin whose spec is defined above, without
-                // options. Note the braces cannot be omitted, otherwise the
-                // plugin will not be added. This is because of the implicit way
-                // NamedDomainObjectContainer binds the methods.
-                id("grpc") {
-                }
-            }
-        }
-    }
 }
 
 /*********** Generated Resources ***********/
@@ -152,7 +110,6 @@ dependencies {
     testImplementation(testlibs.bundles.base)
     testImplementation(testlibs.bundles.testcontainers)
     testImplementation(libs.kafka.streams.test.utils)
-    testImplementation("io.grpc:grpc-inprocess:${libs.versions.grpc.orNull}")
     testImplementation("software.amazon.awssdk:kms:2.20.0")
     testImplementation("software.amazon.awssdk:sso:2.20.0")
     testImplementation("net.jqwik:jqwik:1.9.2")

@@ -15,7 +15,6 @@ package dev.responsive.kafka.internal.utils;
 import dev.responsive.kafka.api.config.StorageBackend;
 import dev.responsive.kafka.internal.db.CassandraClient;
 import dev.responsive.kafka.internal.db.mongo.ResponsiveMongoClient;
-import dev.responsive.kafka.internal.db.rs3.RS3TableFactory;
 import dev.responsive.kafka.internal.metrics.ResponsiveMetrics;
 import dev.responsive.kafka.internal.metrics.ResponsiveRestoreListener;
 import java.util.Optional;
@@ -32,7 +31,6 @@ public class SessionClients {
 
   private final Optional<ResponsiveMongoClient> mongoClient;
   private final Optional<CassandraClient> cassandraClient;
-  private final Optional<RS3TableFactory> rs3TableFactory;
   private final StorageBackend storageBackend;
   private final Admin admin;
 
@@ -44,13 +42,11 @@ public class SessionClients {
   public SessionClients(
       final Optional<ResponsiveMongoClient> mongoClient,
       final Optional<CassandraClient> cassandraClient,
-      final Optional<RS3TableFactory> rs3TableFactory,
       final StorageBackend storageBackend,
       final Admin admin
   ) {
     this.mongoClient = mongoClient;
     this.cassandraClient = cassandraClient;
-    this.rs3TableFactory = rs3TableFactory;
     this.storageBackend = storageBackend;
     this.admin = admin;
   }
@@ -70,23 +66,6 @@ public class SessionClients {
 
   public StorageBackend storageBackend() {
     return storageBackend;
-  }
-
-  public RS3TableFactory rs3TableFactory() {
-    if (storageBackend != StorageBackend.RS3) {
-      final IllegalStateException fatalException =
-          new IllegalStateException("Storage backend was " + storageBackend + " not rs3");
-      LOG.error(fatalException.getMessage(), fatalException);
-      throw fatalException;
-    }
-
-    if (rs3TableFactory.isEmpty()) {
-      final IllegalStateException fatalException =
-          new IllegalStateException("rs3 table factory was missing");
-      LOG.error(fatalException.getMessage(), fatalException);
-      throw fatalException;
-    }
-    return rs3TableFactory.get();
   }
 
   public ResponsiveMongoClient mongoClient() {
@@ -140,7 +119,6 @@ public class SessionClients {
   public void closeAll() {
     cassandraClient.ifPresent(CassandraClient::shutdown);
     mongoClient.ifPresent(ResponsiveMongoClient::close);
-    rs3TableFactory.ifPresent(RS3TableFactory::close);
     admin.close();
 
     if (restoreListener != null) {

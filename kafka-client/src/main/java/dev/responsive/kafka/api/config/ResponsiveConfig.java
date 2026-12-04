@@ -54,7 +54,11 @@ public class ResponsiveConfig extends AbstractConfig {
   private static final String RESPONSIVE_LICENSE_FILE_DOC
       = "A path to a file containing your license.";
 
-  /** @deprecated Usage reporting is no longer supported. */
+  /**
+   * Legacy usage reporting configuration.
+   *
+   * @deprecated Usage reporting is no longer supported.
+   */
   @Deprecated
   public static final String RESPONSIVE_LICENSE_SERVER_CONFIG = "responsive.license.server";
   private static final String RESPONSIVE_LICENSE_SERVER_DEFAULT = "https://api.responsive.dev";
@@ -126,28 +130,6 @@ public class ResponsiveConfig extends AbstractConfig {
           + "Kafka Streams are fenced from overwriting deleted or expired records. Configure this "
           + "based on your application's tolerance for potential write errors by zombie instances. "
           + "Default: 12 hours (43,200s).";
-
-  // ------------------ RS3 specific configurations ----------------------
-
-  public static final String RS3_HOSTNAME_CONFIG = "responsive.rs3.hostname";
-  private static final String RS3_HOSTNAME_DOC = "The hostname to use when connecting to RS3.";
-
-  public static final String RS3_PORT_CONFIG = "responsive.rs3.port";
-  private static final String RS3_PORT_DOC = "The port to use when connecting to RS3.";
-
-  public static final String RS3_TLS_ENABLED_CONFIG = "responsive.rs3.tls.enabled";
-  private static final String RS3_TLS_ENABLED_DOC = "Enables/disable tls for rs3 connection";
-  public static final boolean RS3_TLS_ENABLED_DEFAULT = true;
-
-  public static final String RS3_RETRY_TIMEOUT_CONFIG = "responsive.rs3.retry.timeout.ms";
-  private static final String RS3_RETRY_TIMEOUT_DOC = "Timeout in milliseconds for retries when RS3 endpoint is unavailable";
-  public static final long RS3_RETRY_TIMEOUT_DEFAULT = 120000;
-
-  public static final String RS3_CONFIG_SETTER_CLASS_CONFIG = "responsive.rs3.config.setter.class";
-  private static final String RS3_CONFIG_SETTER_CLASS_DOC = "Class name implementing RS3ConfigSetter which can be used to"
-      + " configure individual rs3 stores by name and store type";
-  private static final Class<? extends RS3ConfigSetter> RS3_CONFIG_SETTER_CLASS_DEFAULT = DefaultRS3ConfigSetter.class;
-
 
   // ------------------ ScyllaDB specific configurations ----------------------
 
@@ -326,7 +308,11 @@ public class ResponsiveConfig extends AbstractConfig {
       + "committed offset in the remote store is no longer possible. Note that in some situations this may cause data "
       + "loss, use this configuration with caution";
 
-  /** @deprecated Usage reporting is no longer supported. */
+  /**
+   * Legacy usage reporting configuration.
+   *
+   * @deprecated Usage reporting is no longer supported.
+   */
   @Deprecated
   public static final String ORIGIN_EVENT_REPORT_INTERVAL_MS_CONFIG = "responsive.origin.event.report.interval.ms";
   private static final long ORIGIN_EVENT_REPORT_INTERVAL_MS_DEFAULT = 60_000L;
@@ -628,37 +614,6 @@ public class ResponsiveConfig extends AbstractConfig {
           Importance.LOW,
           RESTORE_OFFSET_REPAIR_ENABLED_DOC
       ).define(
-          RS3_HOSTNAME_CONFIG,
-          Type.STRING,
-          "",
-          Importance.MEDIUM,
-          RS3_HOSTNAME_DOC
-      ).define(
-          RS3_PORT_CONFIG,
-          Type.INT,
-          443,
-          Importance.MEDIUM,
-          RS3_PORT_DOC
-      ).define(
-          RS3_TLS_ENABLED_CONFIG,
-          Type.BOOLEAN,
-          RS3_TLS_ENABLED_DEFAULT,
-          Importance.MEDIUM,
-          RS3_TLS_ENABLED_DOC
-      ).define(
-          RS3_RETRY_TIMEOUT_CONFIG,
-          Type.LONG,
-          RS3_RETRY_TIMEOUT_DEFAULT,
-          atLeast(0),
-          Importance.MEDIUM,
-          RS3_RETRY_TIMEOUT_DOC
-      ).define(
-          RS3_CONFIG_SETTER_CLASS_CONFIG,
-          Type.CLASS,
-          RS3_CONFIG_SETTER_CLASS_DEFAULT,
-          Importance.LOW,
-          RS3_CONFIG_SETTER_CLASS_DOC
-      ).define(
           ORIGIN_EVENT_REPORT_INTERVAL_MS_CONFIG,
           Type.LONG,
           ORIGIN_EVENT_REPORT_INTERVAL_MS_DEFAULT,
@@ -687,15 +642,6 @@ public class ResponsiveConfig extends AbstractConfig {
 
   private ResponsiveConfig(final Map<?, ?> originals, final boolean doLog) {
     super(CONFIG_DEF, originals, doLog);
-  }
-
-  public static class DefaultRS3ConfigSetter implements RS3ConfigSetter {
-  }
-
-  public RS3ConfigSetter getRS3ConfigSetter() {
-    return getConfiguredInstance(
-        RS3_CONFIG_SETTER_CLASS_CONFIG, RS3ConfigSetter.class, originals()
-    );
   }
 
   private static class NonEmptyPassword implements Validator {

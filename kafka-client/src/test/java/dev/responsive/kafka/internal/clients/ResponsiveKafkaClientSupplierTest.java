@@ -237,11 +237,11 @@ class ResponsiveKafkaClientSupplierTest {
     supplier.getProducer(PRODUCER_CONFIGS);
     verify(factories).createResponsiveProducer(any(), any(), producerListenerCaptor.capture());
     final var underlying = new MockProducer<byte[], byte[]>(
-        true, new ByteArraySerializer(), new ByteArraySerializer());
+        true, null, new ByteArraySerializer(), new ByteArraySerializer());
     final var producer = new ResponsiveProducer<>(
         "test", underlying, producerListenerCaptor.getValue());
-    final var unmarked = new ProducerRecord<byte[], byte[]>("output", new byte[] {1});
-    final var marked = new ProducerRecord<byte[], byte[]>("output", new byte[] {2});
+    final var unmarked = new ProducerRecord<byte[], byte[]>("output", 0, null, new byte[] {1});
+    final var marked = new ProducerRecord<byte[], byte[]>("output", 0, null, new byte[] {2});
     marked.headers().add("_roe", new byte[] {42});
 
     producer.send(unmarked);

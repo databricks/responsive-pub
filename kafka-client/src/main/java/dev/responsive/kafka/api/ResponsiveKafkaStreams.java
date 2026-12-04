@@ -16,10 +16,6 @@ import static dev.responsive.kafka.api.config.ResponsiveConfig.METRICS_ENABLED_C
 import static dev.responsive.kafka.api.config.ResponsiveConfig.MONGO_ADDITIONAL_CONNECTION_STRING_PARAMS_CONFIG;
 import static dev.responsive.kafka.api.config.ResponsiveConfig.MONGO_CONNECTION_STRING_CONFIG;
 import static dev.responsive.kafka.api.config.ResponsiveConfig.MONGO_WINDOWED_KEY_TIMESTAMP_FIRST_CONFIG;
-import static dev.responsive.kafka.api.config.ResponsiveConfig.RS3_HOSTNAME_CONFIG;
-import static dev.responsive.kafka.api.config.ResponsiveConfig.RS3_PORT_CONFIG;
-import static dev.responsive.kafka.api.config.ResponsiveConfig.RS3_RETRY_TIMEOUT_CONFIG;
-import static dev.responsive.kafka.api.config.ResponsiveConfig.RS3_TLS_ENABLED_CONFIG;
 import static dev.responsive.kafka.api.config.ResponsiveConfig.TASK_ASSIGNOR_CLASS_OVERRIDE;
 import static dev.responsive.kafka.internal.config.ResponsiveStreamsConfig.validateNoStorageStreamsConfig;
 import static dev.responsive.kafka.internal.license.LicenseUtils.loadLicense;
@@ -44,10 +40,6 @@ import dev.responsive.kafka.internal.db.CassandraClientFactory;
 import dev.responsive.kafka.internal.db.DefaultCassandraClientFactory;
 import dev.responsive.kafka.internal.db.mongo.CollectionCreationOptions;
 import dev.responsive.kafka.internal.db.mongo.ResponsiveMongoClient;
-import dev.responsive.kafka.internal.db.rs3.RS3TableFactory;
-import dev.responsive.kafka.internal.db.rs3.client.grpc.ApiCredential;
-import dev.responsive.kafka.internal.db.rs3.client.grpc.GrpcRS3Client;
-import dev.responsive.kafka.internal.license.model.UsageBasedV1;
 import dev.responsive.kafka.internal.metrics.ClientVersionMetadata;
 import dev.responsive.kafka.internal.metrics.ResponsiveMetrics;
 import dev.responsive.kafka.internal.metrics.ResponsiveRestoreListener;
@@ -443,7 +435,7 @@ public class ResponsiveKafkaStreams extends KafkaStreams {
     // that it's impossible to use a Params instance that hasn't called build(),
     // but that felt a little extra
     public Params build() {
-      var license = loadLicense(responsiveConfig);
+      loadLicense(responsiveConfig);
       this.asyncThreadPoolRegistry = AsyncUtils.configuredAsyncThreadPool(
           responsiveConfig,
           streamsConfig.getInt(NUM_STREAM_THREADS_CONFIG),
@@ -475,7 +467,6 @@ public class ResponsiveKafkaStreams extends KafkaStreams {
           sessionClients = new SessionClients(
               Optional.empty(),
               Optional.of(cassandraFactory.createClient(cqlSession, responsiveConfig)),
-              Optional.empty(),
               storageBackend,
               admin
           );
@@ -498,7 +489,6 @@ public class ResponsiveKafkaStreams extends KafkaStreams {
                   CollectionCreationOptions.fromConfig(responsiveConfig)
               )),
               Optional.empty(),
-              Optional.empty(),
               storageBackend,
               admin
           );
@@ -508,38 +498,6 @@ public class ResponsiveKafkaStreams extends KafkaStreams {
           sessionClients = new SessionClients(
               Optional.empty(),
               Optional.empty(),
-              Optional.empty(),
-              storageBackend,
-              admin
-          );
-          break;
-        case RS3:
-          LOG.info("Using rs3 responsive store");
-
-          final ApiCredential apiCredential;
-          if (license instanceof UsageBasedV1) {
-            apiCredential = ApiCredential.forApiKey(((UsageBasedV1) license).key());
-          } else {
-            LOG.warn("Connecting to rs3 without a license");
-            apiCredential = null;
-          }
-
-          final var rs3Host = responsiveConfig.getString(RS3_HOSTNAME_CONFIG);
-          final var rs3Port = responsiveConfig.getInt(RS3_PORT_CONFIG);
-          final var rs3Connector = new GrpcRS3Client.Connector(
-              time,
-              rs3Host,
-              rs3Port,
-              () -> apiCredential
-          );
-          rs3Connector.retryTimeoutMs(responsiveConfig.getLong(RS3_RETRY_TIMEOUT_CONFIG));
-          rs3Connector.useTls(responsiveConfig.getBoolean(RS3_TLS_ENABLED_CONFIG));
-
-          final var configSetter = responsiveConfig.getRS3ConfigSetter();
-          sessionClients = new SessionClients(
-              Optional.empty(),
-              Optional.empty(),
-              Optional.of(new RS3TableFactory(rs3Connector, configSetter)),
               storageBackend,
               admin
           );
@@ -547,7 +505,6 @@ public class ResponsiveKafkaStreams extends KafkaStreams {
         case NONE:
           LOG.info("Using non-responsive store");
           sessionClients = new SessionClients(
-              Optional.empty(),
               Optional.empty(),
               Optional.empty(),
               storageBackend,

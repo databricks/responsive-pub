@@ -18,7 +18,6 @@ public enum StorageBackend {
   CASSANDRA,
   MONGO_DB,
   IN_MEMORY,
-  RS3,
   NONE;
 
   public static String[] names() {
