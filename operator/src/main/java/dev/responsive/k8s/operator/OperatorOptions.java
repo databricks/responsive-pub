@@ -47,6 +47,13 @@ public final class OperatorOptions {
       .numberOfArgs(1)
       .build();
 
+  public static final Option NAMESPACES = Option.builder("namespaces")
+      .hasArg(true)
+      .required(false)
+      .desc("Comma-separated namespaces to watch. If unspecified, all namespaces are watched.")
+      .numberOfArgs(1)
+      .build();
+
   public static final Option TLS_OFF =
       new Option("disableTls", "Disable TLS connection to responsive");
 
@@ -55,5 +62,6 @@ public final class OperatorOptions {
       .addOption(SECRETS_FILE)
       .addOption(TLS_OFF)
       .addOption(ENVIRONMENT)
-      .addOption(LABEL_SELECTOR);
+      .addOption(LABEL_SELECTOR)
+      .addOption(NAMESPACES);
 }

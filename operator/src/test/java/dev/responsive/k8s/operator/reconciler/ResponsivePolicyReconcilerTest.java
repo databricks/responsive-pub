@@ -20,6 +20,7 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -94,9 +95,9 @@ class ResponsivePolicyReconcilerTest {
     policy.getMetadata().setNamespace("foo");
     policy.getMetadata().setName("bar");
     policy.setSpec(new ResponsivePolicySpec(
-        "ping",
+        "foo",
         "pong",
-        "pop",
+        "foo/pop",
         PolicyStatus.POLICY_STATUS_MANAGED,
         ResponsivePolicySpec.PolicyType.DEMO,
         Optional.of(new DemoPolicySpec(123, 7, 1, Optional.empty(), Optional.empty())),
@@ -198,5 +199,126 @@ class ResponsivePolicyReconcilerTest {
         startsWith("invalid responsive policy spec")
     );
     verifyNoInteractions(plugin);
+  }
+
+  @Test
+  public void shouldRejectPolicyTargetingOtherNamespace() {
+    // given:
+    policy.setSpec(specFor("victim-ns", "victim-app", "foo/victim-app"));
+
+    // when:
+    final UpdateControl<ResponsivePolicy> result = reconciler.reconcile(policy, ctx);
+
+    // then:
+    assertThat(
+        result.getResource().getStatus().getMessage(),
+        startsWith("invalid responsive policy spec")
+    );
+    verifyNoInteractions(plugin);
+    verifyNoInteractions(controllerClient);
+  }
+
+  @Test
+  public void shouldRejectPolicyWithApplicationIdOfOtherNamespace() {
+    // given:
+    policy.setSpec(specFor("foo", "victim-app", "victim-ns/victim-app"));
+
+    // when:
+    final UpdateControl<ResponsivePolicy> result = reconciler.reconcile(policy, ctx);
+
+    // then:
+    assertThat(
+        result.getResource().getStatus().getMessage(),
+        startsWith("invalid responsive policy spec")
+    );
+    verifyNoInteractions(plugin);
+    verifyNoInteractions(controllerClient);
+  }
+
+  @Test
+  public void shouldRejectDemoPolicyWithoutDemoSpec() {
+    // given:
+    policy.setSpec(new ResponsivePolicySpec(
+        "foo",
+        "pong",
+        null,
+        PolicyStatus.POLICY_STATUS_MANAGED,
+        PolicyType.DEMO,
+        Optional.empty(),
+        Optional.empty()
+    ));
+
+    // when:
+    final UpdateControl<ResponsivePolicy> result = reconciler.reconcile(policy, ctx);
+
+    // then:
+    assertThat(
+        result.getResource().getStatus().getMessage(),
+        startsWith("invalid responsive policy spec")
+    );
+    verifyNoInteractions(plugin);
+  }
+
+  @Test
+  public void shouldReportPolicyBindingFailureInStatus() {
+    // given:
+    doThrow(new PolicyBindingException("owned by someone else"))
+        .when(plugin).validateBinding(policy, ctx);
+
+    // when:
+    final UpdateControl<ResponsivePolicy> result = reconciler.reconcile(policy, ctx);
+
+    // then: the losing policy must not touch the controller state of the owner
+    assertThat(
+        result.getResource().getStatus().getMessage(),
+        startsWith("policy cannot manage its application")
+    );
+    verifyNoInteractions(controllerClient);
+  }
+
+  @Test
+  public void shouldClearStaleStatusMessageOnSuccessfulReconcile() {
+    // given:
+    policy.setStatus(new dev.responsive.k8s.crd.ResponsivePolicyStatus("old failure"));
+
+    // when:
+    final UpdateControl<ResponsivePolicy> result = reconciler.reconcile(policy, ctx);
+
+    // then:
+    assertThat(result.getResource().getStatus().getMessage(), is((String) null));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void shouldNotPollControllerForInvalidPolicy() {
+    // given:
+    policy.setSpec(specFor("victim-ns", "victim-app", "foo/victim-app"));
+    final var sources = reconciler.prepareEventSources(eventCtx);
+    final var source = (PerResourcePollingEventSource) sources.values().stream()
+        .filter(s -> s instanceof PerResourcePollingEventSource)
+        .findFirst()
+        .get();
+
+    // when:
+    source.getSecondaryResource(policy);
+
+    // then:
+    verifyNoInteractions(controllerClient);
+  }
+
+  private static ResponsivePolicySpec specFor(
+      final String appNamespace,
+      final String appName,
+      final String appId
+  ) {
+    return new ResponsivePolicySpec(
+        appNamespace,
+        appName,
+        appId,
+        PolicyStatus.POLICY_STATUS_MANAGED,
+        PolicyType.DEMO,
+        Optional.of(new DemoPolicySpec(123, 7, 1, Optional.empty(), Optional.empty())),
+        Optional.empty()
+    );
   }
 }

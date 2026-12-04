@@ -15,6 +15,8 @@ package dev.responsive.k8s.crd;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jdk8.Jdk8Module;
 import dev.responsive.k8s.crd.ResponsivePolicySpec.PolicyType;
 import dev.responsive.k8s.crd.kafkastreams.DemoPolicySpec;
 import dev.responsive.k8s.crd.kafkastreams.DiagnoserSpec;
@@ -245,5 +247,71 @@ class ResponsivePolicySpecTest {
 
     // when/then:
     assertThrows(RuntimeException.class, spec::validate);
+  }
+
+  @Test
+  public void shouldNotThrowOnConstructionOfDemoPolicyWithoutDemoSpec() {
+    // when:
+    final var spec = new ResponsivePolicySpec(
+        "baz",
+        "foo",
+        "bar",
+        PolicyStatus.POLICY_STATUS_MANAGED,
+        PolicyType.DEMO,
+        Optional.empty(),
+        Optional.empty()
+    );
+
+    // then: construction succeeds so that one bad CR cannot fail deserialization of the rest
+    assertThrows(IllegalArgumentException.class, spec::validate);
+  }
+
+  @Test
+  public void shouldNotThrowOnConstructionOfDemoPolicyWithNullDemoSpec() {
+    // when:
+    final var spec = new ResponsivePolicySpec(
+        "baz",
+        "foo",
+        "bar",
+        PolicyStatus.POLICY_STATUS_MANAGED,
+        PolicyType.DEMO,
+        null,
+        null
+    );
+
+    // then:
+    assertThrows(IllegalArgumentException.class, spec::validate);
+  }
+
+  @Test
+  public void shouldThrowOnKafkaStreamsPolicyWithoutKafkaStreamsSpec() {
+    // given:
+    final var spec = new ResponsivePolicySpec(
+        "baz",
+        "foo",
+        "bar",
+        PolicyStatus.POLICY_STATUS_MANAGED,
+        PolicyType.KAFKA_STREAMS,
+        Optional.empty(),
+        Optional.empty()
+    );
+
+    // when/then:
+    assertThrows(RuntimeException.class, spec::validate);
+  }
+
+  @Test
+  public void shouldDeserializeDemoPolicyWithoutDemoSpec() throws Exception {
+    // given:
+    final var mapper = new ObjectMapper();
+    mapper.registerModule(new Jdk8Module());
+    final String json = "{\"applicationNamespace\":\"baz\",\"applicationName\":\"foo\","
+        + "\"status\":\"POLICY_STATUS_MANAGED\",\"policyType\":\"DEMO\"}";
+
+    // when:
+    final var spec = mapper.readValue(json, ResponsivePolicySpec.class);
+
+    // then:
+    assertThrows(IllegalArgumentException.class, spec::validate);
   }
 }

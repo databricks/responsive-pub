@@ -23,7 +23,10 @@ import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import io.javaoperatorsdk.operator.Operator;
 import java.io.FileReader;
 import java.io.Reader;
+import java.util.Arrays;
 import java.util.Properties;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.CommandLineParser;
 import org.apache.commons.cli.DefaultParser;
@@ -66,6 +69,19 @@ public class OperatorMain {
     final boolean tlsOff = cmd.hasOption(OperatorOptions.TLS_OFF);
     final String selector = cmd.getOptionValue(OperatorOptions.LABEL_SELECTOR);
 
+    final Set<String> namespaces = cmd.hasOption(OperatorOptions.NAMESPACES)
+        ? Arrays.stream(cmd.getOptionValue(OperatorOptions.NAMESPACES).split(","))
+            .map(String::trim)
+            .filter(ns -> !ns.isEmpty())
+            .collect(Collectors.toSet())
+        : Set.of();
+
+    if (cmd.hasOption(OperatorOptions.NAMESPACES) && namespaces.isEmpty()) {
+      // watching every namespace instead would exceed the RBAC granted for the listed ones
+      LOG.error("-namespaces was specified without any namespace");
+      System.exit(1);
+    }
+
     final Properties config = load(secretFilePath);
 
     if (!(config.containsKey(API_KEY_CONFIG) && config.containsKey(SECRET_CONFIG))) {
@@ -100,7 +116,12 @@ public class OperatorMain {
             tlsOff
         ));
 
-    operator.register(reconciler, o -> o.withLabelSelector(selector));
+    operator.register(reconciler, o -> {
+      o.withLabelSelector(selector);
+      if (!namespaces.isEmpty()) {
+        o.settingNamespaces(namespaces);
+      }
+    });
 
     operator.start();
   }

@@ -25,6 +25,15 @@ public interface PolicyPlugin {
   Map<String, EventSource> prepareEventSources(EventSourceContext<ResponsivePolicy> ctx,
                                                ResponsiveContext responsiveCtx);
 
+  /**
+   * Checks, without side effects, that the policy may manage the workload it points at. It runs
+   * before anything is reported to the controller on the policy's behalf.
+   *
+   * @throws PolicyBindingException if the workload belongs to another policy
+   */
+  default void validateBinding(ResponsivePolicy resource, Context<ResponsivePolicy> ctx) {
+  }
+
   void reconcile(
       ResponsivePolicy resource, Context<ResponsivePolicy> ctx, ResponsiveContext responsiveCtx);
 }

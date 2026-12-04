@@ -16,6 +16,7 @@ import dev.responsive.k8s.crd.ResponsivePolicy;
 import io.fabric8.kubernetes.api.model.apps.StatefulSet;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import java.util.HashMap;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -73,11 +74,13 @@ public class ManagedStatefulSet extends ManagedApplication {
 
   @Override
   public void maybeAddResponsiveLabel(Context<ResponsivePolicy> ctx, ResponsivePolicy policy) {
+    final Map<String, String> existingLabels = statefulSet.getMetadata().getLabels() == null
+        ? Map.of()
+        : statefulSet.getMetadata().getLabels();
     final boolean hasNameLabel
-        = statefulSet.getMetadata().getLabels().containsKey(ResponsivePolicyReconciler.NAME_LABEL);
+        = existingLabels.containsKey(ResponsivePolicyReconciler.NAME_LABEL);
     final boolean hasNamespaceLabel
-        = statefulSet.getMetadata().getLabels()
-        .containsKey(ResponsivePolicyReconciler.NAMESPACE_LABEL);
+        = existingLabels.containsKey(ResponsivePolicyReconciler.NAMESPACE_LABEL);
     if (!hasNameLabel || !hasNamespaceLabel) {
       // TODO(rohan): I don't think this is patching the way I expect. Review the patch APIs
       //  things to check: do we need to check the version or does that happen automatically?
@@ -87,10 +90,13 @@ public class ManagedStatefulSet extends ManagedApplication {
           .inNamespace(statefulSet.getMetadata().getNamespace())
           .withName(statefulSet.getMetadata().getName())
           .edit(d -> {
+            // the workload may have been claimed since it was read
+            validateClaimable(d, policy);
             if (d.getMetadata().getResourceVersion()
                 .equals(statefulSet.getMetadata().getResourceVersion())) {
               final HashMap<String, String> newLabels =
-                  new HashMap<>(d.getMetadata().getLabels());
+                  new HashMap<>(
+                      d.getMetadata().getLabels() == null ? Map.of() : d.getMetadata().getLabels());
               newLabels.put(
                   ResponsivePolicyReconciler.NAMESPACE_LABEL,
                   policy.getMetadata().getNamespace()

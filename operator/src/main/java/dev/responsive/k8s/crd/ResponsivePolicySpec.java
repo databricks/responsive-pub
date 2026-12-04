@@ -16,10 +16,17 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import dev.responsive.k8s.crd.kafkastreams.DemoPolicySpec;
 import dev.responsive.k8s.crd.kafkastreams.KafkaStreamsPolicySpec;
+import io.fabric8.generator.annotation.ValidationRule;
 import java.util.Objects;
 import java.util.Optional;
 import responsive.controller.v1.controller.proto.ControllerOuterClass.PolicyStatus;
 
+@ValidationRule(
+    value = "!has(self.policyType) "
+        + "|| ((self.policyType != 'DEMO' || has(self.demoPolicy)) "
+        + "&& (self.policyType != 'KAFKA_STREAMS' || has(self.kafkaStreamsPolicy)))",
+    message = "demoPolicy is required for policyType DEMO, "
+        + "kafkaStreamsPolicy is required for policyType KAFKA_STREAMS")
 public class ResponsivePolicySpec {
   private final String applicationNamespace;
   private final String applicationName;
@@ -53,14 +60,19 @@ public class ResponsivePolicySpec {
         : applicationId;
     this.status = status;
     this.demoPolicy = Optional.empty();
-    if (Objects.equals(policyType, PolicyType.DEMO)) {
+    // The constructor must never throw: a single malformed CR would otherwise fail
+    // deserialization of the whole informer list. Missing pairings are rejected in validate().
+    if (Objects.equals(policyType, PolicyType.DEMO) && isPresent(demoPolicy)) {
       this.policyType = PolicyType.KAFKA_STREAMS;
-      this.kafkaStreamsPolicy
-          = Optional.of(toKafkaStreamsPolicy(Objects.requireNonNull(demoPolicy).get()));
+      this.kafkaStreamsPolicy = Optional.of(toKafkaStreamsPolicy(demoPolicy.get()));
     } else {
       this.policyType = policyType;
-      this.kafkaStreamsPolicy = Objects.requireNonNull(kafkaStreamsPolicy);
+      this.kafkaStreamsPolicy = kafkaStreamsPolicy == null ? Optional.empty() : kafkaStreamsPolicy;
     }
+  }
+
+  private static <T> boolean isPresent(final Optional<T> maybe) {
+    return maybe != null && maybe.isPresent();
   }
 
   public void validate() {
@@ -73,8 +85,11 @@ public class ResponsivePolicySpec {
       case KAFKA_STREAMS:
         CrdUtils.validatePresent(kafkaStreamsPolicy, "kafkaStreamsPolicy").validate();
         break;
+      case DEMO:
+        // a DEMO policy with a demoPolicy is converted to KAFKA_STREAMS by the constructor
+        throw new IllegalArgumentException("demoPolicy is required when policyType is DEMO");
       default:
-        break;
+        throw new IllegalArgumentException("unsupported policyType " + policyType);
     }
   }
 

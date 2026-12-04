@@ -108,6 +108,14 @@ public class ResponsivePolicyReconciler implements
     final var poller = new PerResourcePollingEventSource<>(
         policy -> {
           try {
+            // never poll the controller on behalf of an identity that failed validation
+            try {
+              policy.validate();
+            } catch (final RuntimeException e) {
+              LOG.debug("not polling controller for invalid policy {}",
+                  policy.getFullResourceName(), e);
+              return ImmutableSet.of(new ActionsWithTimestamp());
+            }
             // TODO(rohan): this is a hack to force an event at each poll interval.
             // we should either: 1. make the controller robust to not rely on polling
             //                   2. poll in some less hacky way (while still using events)
@@ -144,16 +152,31 @@ public class ResponsivePolicyReconciler implements
                                                    final Context<ResponsivePolicy> ctx) {
     LOG.info("Received event for {}", resource.getFullResourceName());
     try {
-      resource.getSpec().validate();
+      resource.validate();
     } catch (final RuntimeException e) {
       final var msg = "invalid responsive policy spec: " + e.getMessage();
       LOG.error(msg, e);
       resource.setStatus(new ResponsivePolicyStatus(msg));
       return UpdateControl.patchStatus(resource);
     }
-    responsiveCtx.getControllerClient()
-        .upsertPolicy(ControllerProtoFactories.upsertPolicyRequest(environment, resource));
-    plugins.get(resource.getSpec().getPolicyType()).reconcile(resource, ctx, responsiveCtx);
+    final var plugin = plugins.get(resource.getSpec().getPolicyType());
+    try {
+      // a policy that does not own its workload must not overwrite the owner's state in the
+      // controller, so this runs before the upsert
+      plugin.validateBinding(resource, ctx);
+      responsiveCtx.getControllerClient()
+          .upsertPolicy(ControllerProtoFactories.upsertPolicyRequest(environment, resource));
+      plugin.reconcile(resource, ctx, responsiveCtx);
+    } catch (final PolicyBindingException e) {
+      final var msg = "policy cannot manage its application: " + e.getMessage();
+      LOG.error(msg);
+      resource.setStatus(new ResponsivePolicyStatus(msg));
+      return UpdateControl.patchStatus(resource);
+    }
+    if (resource.getStatus() != null && resource.getStatus().getMessage() != null) {
+      // clear a message left by an earlier failure
+      resource.setStatus(new ResponsivePolicyStatus(null));
+    }
     return UpdateControl.patchStatus(resource);
   }
 }

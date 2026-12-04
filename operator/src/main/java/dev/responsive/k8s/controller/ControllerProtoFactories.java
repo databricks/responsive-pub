@@ -12,6 +12,7 @@
 
 package dev.responsive.k8s.controller;
 
+import dev.responsive.k8s.crd.CrdUtils;
 import dev.responsive.k8s.crd.ResponsivePolicy;
 import dev.responsive.k8s.crd.ResponsivePolicySpec;
 import responsive.controller.v1.controller.proto.ControllerOuterClass;
@@ -70,9 +71,10 @@ public final class ControllerProtoFactories {
     final var builder = ApplicationPolicySpec.newBuilder();
     switch (policySpec.getPolicyType()) {
       case KAFKA_STREAMS:
-        assert policySpec.getKafkaStreamsPolicy().isPresent();
         builder.setKafkaStreamsPolicy(KafkaStreamsPolicyProtoFactories
-            .kafkaStreamsPolicyFromK8sResource(policySpec.getKafkaStreamsPolicy().get()));
+            .kafkaStreamsPolicyFromK8sResource(
+                CrdUtils.validatePresent(policySpec.getKafkaStreamsPolicy(), "kafkaStreamsPolicy")
+            ));
         break;
       default:
         throw new IllegalStateException("Unexpected type: " + policySpec.getPolicyType());

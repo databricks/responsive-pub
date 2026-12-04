@@ -129,6 +129,28 @@ public class OperatorE2EIntegrationTest {
         .resource(createPolicy("one", Map.of()))
         .create();
 
+    // this one targets a workload in another namespace, so the operator must reject it
+    kubernetesClient.resources(ResponsivePolicy.class)
+        .resource(createPolicy("other-namespace", Map.of("environment", "test"), "victim-ns"))
+        .create();
+
+    // this one is a DEMO policy without a demoPolicy: it must not break the operator or the
+    // handling of the other policies
+    kubernetesClient.resource(
+        "apiVersion: application.responsive.dev/v1\n"
+            + "kind: ResponsivePolicy\n"
+            + "metadata:\n"
+            + "  name: demo-without-spec\n"
+            + "  namespace: test\n"
+            + "  labels:\n"
+            + "    environment: test\n"
+            + "spec:\n"
+            + "  applicationNamespace: test\n"
+            + "  applicationName: baz\n"
+            + "  status: POLICY_STATUS_MANAGED\n"
+            + "  policyType: DEMO\n"
+    ).create();
+
     // this one counts down the latch
     kubernetesClient.resources(ResponsivePolicy.class)
         .resource(createPolicy("two", Map.of("environment", "test")))
@@ -144,6 +166,14 @@ public class OperatorE2EIntegrationTest {
       final String name,
       final Map<String, String> labels
   ) {
+    return createPolicy(name, labels, "test");
+  }
+
+  private static ResponsivePolicy createPolicy(
+      final String name,
+      final Map<String, String> labels,
+      final String applicationNamespace
+  ) {
     final ResponsivePolicy policy = new ResponsivePolicy();
     policy.setMetadata(new ObjectMeta());
     policy.getMetadata().setNamespace("test");
@@ -151,9 +181,9 @@ public class OperatorE2EIntegrationTest {
     policy.getMetadata().setLabels(labels);
     policy.setSpec(
         new ResponsivePolicySpec(
-            "biz",
+            applicationNamespace,
             "baz",
-            "bop",
+            "test/bop",
             ControllerOuterClass.PolicyStatus.POLICY_STATUS_MANAGED,
             ResponsivePolicySpec.PolicyType.KAFKA_STREAMS,
             Optional.empty(),

@@ -65,12 +65,12 @@ public abstract class ManagedApplication {
       final Deployment deployment = ctx.getSecondaryResource(Deployment.class).get();
       validateLabels(deployment, policy);
       return new ManagedDeployment(deployment, policy.getSpec().getApplicationName(),
-          policy.getSpec().getApplicationNamespace());
+          policy.getMetadata().getNamespace());
     } else if (ctx.getSecondaryResource(StatefulSet.class).isPresent()) {
       final StatefulSet statefulSet = ctx.getSecondaryResource(StatefulSet.class).get();
       validateLabels(statefulSet, policy);
       return new ManagedStatefulSet(statefulSet, policy.getSpec().getApplicationName(),
-          policy.getSpec().getApplicationNamespace());
+          policy.getMetadata().getNamespace());
     } else {
       // The framework has no associated deployment or StatefulSet yet, which means there is no
       // deployment or StatefulSet with the required label. Label the app here.
@@ -81,21 +81,59 @@ public abstract class ManagedApplication {
     }
   }
 
-  private static void validateLabels(HasMetadata app, ResponsivePolicy policy) {
-    final Map<String, String> labels = app.getMetadata().getLabels();
-    assert labels.containsKey(ResponsivePolicyReconciler.NAME_LABEL);
-    assert
-        labels.get(ResponsivePolicyReconciler.NAME_LABEL).equals(policy.getMetadata().getName());
-    assert labels.containsKey(ResponsivePolicyReconciler.NAMESPACE_LABEL);
-    assert labels.get(ResponsivePolicyReconciler.NAMESPACE_LABEL)
-        .equals(policy.getMetadata().getNamespace());
+  /**
+   * Checks that the workload is in the policy's namespace and has not been claimed by another
+   * policy. This runs unconditionally (not as an assertion) because the operator is the only
+   * writer of the policy labels: the first policy to claim a workload owns it.
+   */
+  static void validateLabels(final HasMetadata app, final ResponsivePolicy policy) {
+    final String policyNamespace = policy.getMetadata().getNamespace();
+    final String policyName = policy.getMetadata().getName();
+    if (!policyNamespace.equals(app.getMetadata().getNamespace())) {
+      throw new PolicyBindingException(String.format(
+          "%s %s/%s is not in the namespace of policy %s/%s",
+          app.getKind(), app.getMetadata().getNamespace(), app.getMetadata().getName(),
+          policyNamespace, policyName));
+    }
+    final Map<String, String> labels = app.getMetadata().getLabels() == null
+        ? Map.of()
+        : app.getMetadata().getLabels();
+    final String ownerName = labels.get(ResponsivePolicyReconciler.NAME_LABEL);
+    final String ownerNamespace = labels.get(ResponsivePolicyReconciler.NAMESPACE_LABEL);
+    if (!policyName.equals(ownerName) || !policyNamespace.equals(ownerNamespace)) {
+      throw new PolicyBindingException(String.format(
+          "%s %s/%s is managed by policy %s/%s, not by policy %s/%s",
+          app.getKind(), app.getMetadata().getNamespace(), app.getMetadata().getName(),
+          ownerNamespace, ownerName, policyNamespace, policyName));
+    }
+  }
+
+  /**
+   * Checks that the policy may claim (label) the workload: any policy label that is already
+   * present must name this policy, because a labeled workload belongs to the policy that
+   * labeled it.
+   */
+  static void validateClaimable(final HasMetadata app, final ResponsivePolicy policy) {
+    final String policyNamespace = policy.getMetadata().getNamespace();
+    final String policyName = policy.getMetadata().getName();
+    final Map<String, String> labels = app.getMetadata().getLabels() == null
+        ? Map.of()
+        : app.getMetadata().getLabels();
+    final String ownerName = labels.get(ResponsivePolicyReconciler.NAME_LABEL);
+    final String ownerNamespace = labels.get(ResponsivePolicyReconciler.NAMESPACE_LABEL);
+    if (!policyNamespace.equals(app.getMetadata().getNamespace())
+        || (ownerName != null && !ownerName.equals(policyName))
+        || (ownerNamespace != null && !ownerNamespace.equals(policyNamespace))) {
+      validateLabels(app, policy);
+    }
   }
 
   private static ManagedApplication buildFromContext(Context<ResponsivePolicy> ctx,
                                                     ResponsivePolicy policy) {
 
     final var appClient =  ctx.getClient().apps();
-    final var namespace = policy.getSpec().getApplicationNamespace();
+    // only ever act on workloads in the policy's own namespace
+    final var namespace = policy.getMetadata().getNamespace();
     final var appName = policy.getSpec().getApplicationName();
 
     if (!(isDeployment(appClient, namespace, appName)
@@ -109,6 +147,7 @@ public abstract class ManagedApplication {
           .inNamespace(namespace)
           .withName(appName)
           .get();
+      validateClaimable(deployment, policy);
       return new ManagedDeployment(deployment, appName, namespace);
     }
 
@@ -116,35 +155,28 @@ public abstract class ManagedApplication {
         .inNamespace(namespace)
         .withName(appName)
         .get();
+    validateClaimable(statefulSet, policy);
 
     return new ManagedStatefulSet(statefulSet, appName, namespace);
   }
 
 
   private static boolean isDeployment(AppsAPIGroupDSL appClient, String namespace, String appName) {
-    final long matches = appClient.deployments()
+    return appClient.deployments()
         .inNamespace(namespace)
         .list()
         .getItems()
         .stream()
-        .filter((deployment) -> deployment.getMetadata().getName().equals(appName))
-        .count();
-
-    assert (matches <= 1);
-    return matches == 1;
+        .anyMatch((deployment) -> deployment.getMetadata().getName().equals(appName));
   }
 
   private static boolean isStatefulSet(AppsAPIGroupDSL appClient, String namespace,
                                        String appName) {
-    final long matches = appClient.statefulSets()
+    return appClient.statefulSets()
         .inNamespace(namespace)
         .list()
         .getItems()
         .stream()
-        .filter((statefulSet) -> statefulSet.getMetadata().getName().equals(appName))
-        .count();
-
-    assert (matches <= 1);
-    return matches == 1;
+        .anyMatch((statefulSet) -> statefulSet.getMetadata().getName().equals(appName));
   }
 }

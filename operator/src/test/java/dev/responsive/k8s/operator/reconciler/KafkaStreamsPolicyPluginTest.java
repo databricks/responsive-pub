@@ -16,8 +16,10 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -149,7 +151,7 @@ class KafkaStreamsPolicyPluginTest {
         BASE_REPLICAS,
         ImmutableMap.of(
             dev.responsive.k8s.operator.reconciler.ResponsivePolicyReconciler.NAME_LABEL, "bar",
-            dev.responsive.k8s.operator.reconciler.ResponsivePolicyReconciler.NAMESPACE_LABEL, "foo"
+            dev.responsive.k8s.operator.reconciler.ResponsivePolicyReconciler.NAMESPACE_LABEL, "biz"
         )
     );
 
@@ -161,21 +163,21 @@ class KafkaStreamsPolicyPluginTest {
         BASE_REPLICAS,
         ImmutableMap.of(
             dev.responsive.k8s.operator.reconciler.ResponsivePolicyReconciler.NAME_LABEL, "bar",
-            dev.responsive.k8s.operator.reconciler.ResponsivePolicyReconciler.NAMESPACE_LABEL, "foo"
+            dev.responsive.k8s.operator.reconciler.ResponsivePolicyReconciler.NAMESPACE_LABEL, "biz"
         )
     );
 
     policy.setMetadata(new ObjectMeta());
-    policy.getMetadata().setNamespace("foo");
+    policy.getMetadata().setNamespace("biz");
     policy.getMetadata().setName("bar");
     policy.setSpec(
         new ResponsivePolicySpec(
             "biz",
             "baz",
-            "bop",
+            "biz/bop",
             PolicyStatus.POLICY_STATUS_MANAGED,
             ResponsivePolicySpec.PolicyType.DEMO,
-            Optional.of(new DemoPolicySpec(123, 7, 1, Optional.empty(), Optional.empty())),
+            Optional.of(new DemoPolicySpec(123, 1, 1, Optional.empty(), Optional.empty())),
             Optional.empty()
         )
     );
@@ -223,7 +225,7 @@ class KafkaStreamsPolicyPluginTest {
     final var s2pMapper = src.get().configuration()
         .getSecondaryToPrimaryMapper();
     final var ids = s2pMapper.toPrimaryResourceIDs(deployment);
-    assertThat(ids, contains(new ResourceID("bar", "foo")));
+    assertThat(ids, contains(new ResourceID("bar", "biz")));
   }
 
   @Test
@@ -262,7 +264,7 @@ class KafkaStreamsPolicyPluginTest {
     edit.apply(blank);
     assertThat(blank.getMetadata().getLabels().get(
             dev.responsive.k8s.operator.reconciler.ResponsivePolicyReconciler.NAMESPACE_LABEL),
-        is("foo"));
+        is("biz"));
     assertThat(blank.getMetadata().getLabels().get(
             dev.responsive.k8s.operator.reconciler.ResponsivePolicyReconciler.NAME_LABEL),
         is("bar"));
@@ -472,7 +474,7 @@ class KafkaStreamsPolicyPluginTest {
     final var s2pMapper = src.get().configuration()
         .getSecondaryToPrimaryMapper();
     final var ids = s2pMapper.toPrimaryResourceIDs(statefulSet);
-    assertThat(ids, contains(new ResourceID("bar", "foo")));
+    assertThat(ids, contains(new ResourceID("bar", "biz")));
   }
 
   @Test
@@ -511,7 +513,7 @@ class KafkaStreamsPolicyPluginTest {
     edit.apply(blank);
     assertThat(blank.getMetadata().getLabels().get(
             dev.responsive.k8s.operator.reconciler.ResponsivePolicyReconciler.NAMESPACE_LABEL),
-        is("foo"));
+        is("biz"));
     assertThat(blank.getMetadata().getLabels().get(
             dev.responsive.k8s.operator.reconciler.ResponsivePolicyReconciler.NAME_LABEL),
         is("bar"));
@@ -588,6 +590,251 @@ class KafkaStreamsPolicyPluginTest {
 
     // then:
     verifyNoInteractions(rsStatefulSet);
+  }
+
+  @Test
+  public void shouldNotScaleToZeroOnEmptyTargetState() {
+    // given:
+    setupForDeployment();
+    givenTargetState(ControllerOuterClass.ApplicationState.getDefaultInstance());
+
+    // when:
+    plugin.reconcile(policy, ctx, responsiveCtx);
+
+    // then:
+    verifyNoInteractions(rsDeployment);
+  }
+
+  @Test
+  public void shouldNotScaleBelowMinReplicasFromTargetState() {
+    // given:
+    setupForDeployment();
+    policy.setSpec(specWithBounds(4, 10));
+    givenTargetState(targetStateWithReplicas(0));
+
+    // when:
+    plugin.reconcile(policy, ctx, responsiveCtx);
+
+    // then:
+    verifyNoInteractions(rsDeployment);
+  }
+
+  @Test
+  public void shouldNotScaleAboveMaxReplicasFromTargetState() {
+    // given:
+    setupForDeployment();
+    policy.setSpec(specWithBounds(1, 4));
+    givenTargetState(targetStateWithReplicas(5));
+
+    // when:
+    plugin.reconcile(policy, ctx, responsiveCtx);
+
+    // then:
+    verifyNoInteractions(rsDeployment);
+  }
+
+  @Test
+  public void shouldRejectScaleActionOutsideOfBounds() {
+    // given:
+    setupForDeployment();
+    policy.setSpec(specWithBounds(1, 4));
+    givenScalingAction(5);
+
+    // when:
+    plugin.reconcile(policy, ctx, responsiveCtx);
+
+    // then:
+    verifyNoInteractions(rsDeployment);
+    verify(controllerClient).updateActionStatus(updateActionStatusCaptor.capture());
+    assertThat(updateActionStatusCaptor.getValue().getActionId(), is(SCALING_ACTION_ID));
+    assertThat(updateActionStatusCaptor.getValue().getStatus().getStatus(), is(Status.FAILED));
+  }
+
+  @Test
+  public void shouldRejectScaleActionWithReplicasAboveSignedRange() {
+    // given:
+    setupForDeployment();
+    policy.setSpec(specWithBounds(0, Integer.MAX_VALUE));
+    // the proto field is a uint32, so this reads back as a negative int
+    givenScalingAction(-1);
+
+    // when:
+    plugin.reconcile(policy, ctx, responsiveCtx);
+
+    // then:
+    verifyNoInteractions(rsDeployment);
+    verify(controllerClient).updateActionStatus(updateActionStatusCaptor.capture());
+    assertThat(updateActionStatusCaptor.getValue().getStatus().getStatus(), is(Status.FAILED));
+  }
+
+  @Test
+  public void shouldThrowIfDeploymentIsOwnedByAnotherPolicy() {
+    // given:
+    setupForDeployment();
+    deployment.getMetadata().setLabels(ImmutableMap.of(
+        ResponsivePolicyReconciler.NAME_LABEL, "someone-else",
+        ResponsivePolicyReconciler.NAMESPACE_LABEL, "biz"
+    ));
+
+    // when/then:
+    assertThrows(PolicyBindingException.class,
+        () -> plugin.reconcile(policy, ctx, responsiveCtx));
+    verifyNoInteractions(rsDeployment);
+  }
+
+  @Test
+  public void shouldFailBindingValidationIfDeploymentIsOwnedByAnotherPolicy() {
+    // given:
+    setupForDeployment();
+    deployment.getMetadata().setLabels(ImmutableMap.of(
+        ResponsivePolicyReconciler.NAME_LABEL, "someone-else",
+        ResponsivePolicyReconciler.NAMESPACE_LABEL, "biz"
+    ));
+
+    // when/then:
+    assertThrows(PolicyBindingException.class, () -> plugin.validateBinding(policy, ctx));
+    verifyNoInteractions(controllerClient);
+  }
+
+  @Test
+  public void shouldPassBindingValidationIfDeploymentIsOwnedByThisPolicy() {
+    // given:
+    setupForDeployment();
+
+    // when/then:
+    plugin.validateBinding(policy, ctx);
+  }
+
+  @Test
+  public void shouldLabelDeploymentThatHasNoLabelsAtAll() {
+    // given:
+    setupForDeployment();
+    when(ctx.getSecondaryResource(Deployment.class)).thenReturn(Optional.empty());
+    final var unlabeled = createDeployment("baz", "biz", "v1", 5, null);
+    setupDeploymentToBeReturned(unlabeled);
+
+    // when:
+    plugin.reconcile(policy, ctx, responsiveCtx);
+
+    // then:
+    verify(rsDeployment).edit(deploymentEdit.capture());
+    final var blank = createDeployment("baz", "biz", "v1", 3, null);
+    deploymentEdit.getValue().apply(blank);
+    assertThat(blank.getMetadata().getLabels().get(ResponsivePolicyReconciler.NAME_LABEL),
+        is("bar"));
+  }
+
+  @Test
+  public void shouldNotRelabelDeploymentClaimedByAnotherPolicyDuringEdit() {
+    // given:
+    setupForDeployment();
+    when(ctx.getSecondaryResource(Deployment.class)).thenReturn(Optional.empty());
+    setupDeploymentToBeReturned(createDeployment("baz", "biz", "v1", 5, Collections.emptyMap()));
+    plugin.reconcile(policy, ctx, responsiveCtx);
+    verify(rsDeployment).edit(deploymentEdit.capture());
+
+    // when: the live object was claimed by someone else before the edit was applied
+    final var claimed = createDeployment("baz", "biz", "v1", 3, ImmutableMap.of(
+        ResponsivePolicyReconciler.NAME_LABEL, "someone-else",
+        ResponsivePolicyReconciler.NAMESPACE_LABEL, "biz"
+    ));
+
+    // then:
+    assertThrows(PolicyBindingException.class, () -> deploymentEdit.getValue().apply(claimed));
+  }
+
+  @Test
+  public void shouldThrowIfStatefulSetIsOwnedByAnotherPolicy() {
+    // given:
+    setupForStatefulSet();
+    statefulSet.getMetadata().setLabels(ImmutableMap.of(
+        ResponsivePolicyReconciler.NAME_LABEL, "bar",
+        ResponsivePolicyReconciler.NAMESPACE_LABEL, "other-namespace"
+    ));
+
+    // when/then:
+    assertThrows(PolicyBindingException.class,
+        () -> plugin.reconcile(policy, ctx, responsiveCtx));
+    verifyNoInteractions(rsStatefulSet);
+  }
+
+  @Test
+  public void shouldThrowIfUnlabeledDeploymentToClaimIsLabeledForAnotherPolicy() {
+    // given:
+    setupForDeployment();
+    when(ctx.getSecondaryResource(Deployment.class)).thenReturn(Optional.empty());
+    final var stale = createDeployment("baz", "biz", "v1", 5, ImmutableMap.of(
+        ResponsivePolicyReconciler.NAME_LABEL, "someone-else",
+        ResponsivePolicyReconciler.NAMESPACE_LABEL, "biz"
+    ));
+    setupDeploymentToBeReturned(stale);
+
+    // when/then:
+    assertThrows(PolicyBindingException.class,
+        () -> plugin.reconcile(policy, ctx, responsiveCtx));
+    verify(rsDeployment, never()).edit(deploymentEdit.capture());
+  }
+
+  @Test
+  public void shouldIgnoreWorkloadsLabeledForPolicyInAnotherNamespace() {
+    // given:
+    final var sources = plugin.prepareEventSources(esCtx, responsiveCtx);
+    final var src = maybePullSrc(sources, Deployment.class).get();
+    final var other = createDeployment("baz", "other-ns", "v1", 3, ImmutableMap.of(
+        ResponsivePolicyReconciler.NAME_LABEL, "bar",
+        ResponsivePolicyReconciler.NAMESPACE_LABEL, "biz"
+    ));
+
+    // when:
+    final var ids = src.configuration().getSecondaryToPrimaryMapper().toPrimaryResourceIDs(other);
+
+    // then:
+    assertThat(ids.isEmpty(), is(true));
+  }
+
+  @Test
+  public void shouldLookUpWorkloadsInPolicyNamespaceOnly() {
+    // given:
+    policy.setSpec(
+        new ResponsivePolicySpec(
+            "victim-ns",
+            "baz",
+            "biz/bop",
+            PolicyStatus.POLICY_STATUS_MANAGED,
+            ResponsivePolicySpec.PolicyType.DEMO,
+            Optional.of(new DemoPolicySpec(123, 1, 1, Optional.empty(), Optional.empty())),
+            Optional.empty()
+        )
+    );
+    final var sources = plugin.prepareEventSources(esCtx, responsiveCtx);
+    final var src = maybePullSrc(sources, Deployment.class).get();
+
+    // when:
+    final var ids = src.configuration().getPrimaryToSecondaryMapper()
+        .toSecondaryResourceIDs(policy);
+
+    // then:
+    assertThat(ids, contains(new ResourceID("baz", "biz")));
+  }
+
+  private ResponsivePolicySpec specWithBounds(final int min, final int max) {
+    return new ResponsivePolicySpec(
+        "biz",
+        "baz",
+        "biz/bop",
+        PolicyStatus.POLICY_STATUS_MANAGED,
+        ResponsivePolicySpec.PolicyType.DEMO,
+        Optional.of(new DemoPolicySpec(max, min, 1, Optional.empty(), Optional.empty())),
+        Optional.empty()
+    );
+  }
+
+  private ControllerOuterClass.ApplicationState targetStateWithReplicas(final int replicas) {
+    return ControllerOuterClass.ApplicationState.newBuilder()
+        .setKafkaStreamsState(ControllerOuterClass.KafkaStreamsApplicationState.newBuilder()
+            .setReplicas(replicas)
+            .build())
+        .build();
   }
 
   private ControllerOuterClass.Action createScalingAction(final int replicas) {

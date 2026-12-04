@@ -15,7 +15,9 @@ package dev.responsive.k8s.operator.reconciler;
 import com.google.common.collect.ImmutableSet;
 import dev.responsive.controller.client.ControllerClient;
 import dev.responsive.k8s.controller.ControllerProtoFactories;
+import dev.responsive.k8s.crd.CrdUtils;
 import dev.responsive.k8s.crd.ResponsivePolicy;
+import dev.responsive.k8s.crd.kafkastreams.KafkaStreamsPolicySpec;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.apps.StatefulSet;
@@ -28,6 +30,7 @@ import io.javaoperatorsdk.operator.processing.event.source.EventSource;
 import io.javaoperatorsdk.operator.processing.event.source.informer.InformerEventSource;
 import java.util.Collections;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,14 +75,25 @@ public class KafkaStreamsPolicyPlugin implements PolicyPlugin {
 
 
   @Override
+  public void validateBinding(final ResponsivePolicy policy, final Context<ResponsivePolicy> ctx) {
+    ctx.getSecondaryResource(Deployment.class)
+        .ifPresent(d -> ManagedApplication.validateLabels(d, policy));
+    ctx.getSecondaryResource(StatefulSet.class)
+        .ifPresent(sts -> ManagedApplication.validateLabels(sts, policy));
+  }
+
+  @Override
   public void reconcile(
       final ResponsivePolicy policy,
       final Context<ResponsivePolicy> ctx,
       final ResponsiveContext responsiveCtx
   ) {
-    final var appNamespace = policy.getSpec().getApplicationNamespace();
+    // policy.validate() guarantees that the application is in the policy's own namespace
+    final var appNamespace = policy.getMetadata().getNamespace();
     final var appName = policy.getSpec().getApplicationName();
     final var managedApp = ManagedApplication.build(ctx, policy);
+    final var policySpec = CrdUtils.validatePresent(
+        policy.getSpec().getKafkaStreamsPolicy(), "kafkaStreamsPolicy");
 
     LOG.info("Found type {} for app {}/{}", managedApp.appType(), appNamespace, appName);
 
@@ -102,28 +116,41 @@ public class KafkaStreamsPolicyPlugin implements PolicyPlugin {
     LOG.info("target state for app {} {}", appName, targetState);
 
     if (targetState.getTargetState().isPresent()) {
+      final var target = targetState.getTargetState().get();
+      // an unset state deserializes to replicas=0, which must never be taken as a target
+      if (target.getStateCase() != ControllerOuterClass.ApplicationState.StateCase
+          .KAFKA_STREAMS_STATE) {
+        LOG.warn("Ignoring target state for {}/{} that has no Kafka Streams state",
+            appNamespace, appName);
+      } else {
+        final int replicas = target.getKafkaStreamsState().getReplicas();
+        final var invalid = validateReplicas(replicas, policySpec);
+        if (invalid.isPresent()) {
+          LOG.warn("Ignoring target state for {}/{}: {}", appNamespace, appName, invalid.get());
+        } else {
+          maybeScaleApplication(replicas, managedApp, appNamespace, appName, ctx);
+        }
+      }
+    } else {
       LOG.debug(
-          "we were not able to get a target state from controller, either due to error or"
+          "we were not able to get a target state from controller, either due to error or "
               + "there not being a current target. so don't try to reconcile one");
-      maybeScaleApplication(
-          targetState.getTargetState().get().getKafkaStreamsState().getReplicas(),
-          managedApp,
-          appNamespace,
-          appName,
-          ctx
-      );
     }
 
     for (final Action action : targetState.getActions()) {
       switch (action.getActionCase()) {
         case SCALE_APPLICATION:
-          maybeScaleApplication(
-              action.getScaleApplication().getReplicas(),
-              managedApp,
-              appNamespace,
-              appName,
-              ctx
-          );
+          // the proto field is unsigned, so values above Integer.MAX_VALUE read as negative
+          final int actionReplicas = action.getScaleApplication().getReplicas();
+          final var invalidAction = validateReplicas(actionReplicas, policySpec);
+          if (invalidAction.isPresent()) {
+            LOG.warn("Rejecting scale action for {}/{}: {}",
+                appNamespace, appName, invalidAction.get());
+            controllerClient.updateActionStatus(
+                actionFailed(environment, policy, action, invalidAction.get()));
+            break;
+          }
+          maybeScaleApplication(actionReplicas, managedApp, appNamespace, appName, ctx);
           controllerClient.updateActionStatus(actionSuccess(environment, policy, action));
           break;
         case RESTART_POD:
@@ -199,6 +226,23 @@ public class KafkaStreamsPolicyPlugin implements PolicyPlugin {
     );
   }
 
+  /**
+   * Checks a replica count received from the controller against the bounds of the policy.
+   *
+   * @return the reason the count is not acceptable, or empty if it is
+   */
+  static Optional<String> validateReplicas(
+      final int replicas,
+      final KafkaStreamsPolicySpec policySpec
+  ) {
+    if (replicas < policySpec.getMinReplicas() || replicas > policySpec.getMaxReplicas()) {
+      return Optional.of(String.format(
+          "replicas %d is outside of the policy bounds [%d, %d]",
+          replicas, policySpec.getMinReplicas(), policySpec.getMaxReplicas()));
+    }
+    return Optional.empty();
+  }
+
   private void maybeScaleApplication(
       final int targetReplicas,
       final ManagedApplication managedApp,
@@ -233,16 +277,19 @@ public class KafkaStreamsPolicyPlugin implements PolicyPlugin {
   }
 
   private static Set<ResourceID> toPrimaryMapper(final HasMetadata hasMetadata) {
-    if (!hasMetadata.getMetadata().getLabels().containsKey(ResponsivePolicyReconciler.NAME_LABEL)
-        || !hasMetadata.getMetadata().getLabels()
-        .containsKey(ResponsivePolicyReconciler.NAMESPACE_LABEL)) {
+    final var labels = hasMetadata.getMetadata().getLabels();
+    if (labels == null
+        || !labels.containsKey(ResponsivePolicyReconciler.NAME_LABEL)
+        || !labels.containsKey(ResponsivePolicyReconciler.NAMESPACE_LABEL)) {
+      return Collections.emptySet();
+    }
+    final String policyNamespace = labels.get(ResponsivePolicyReconciler.NAMESPACE_LABEL);
+    // a policy can only manage workloads in its own namespace
+    if (!policyNamespace.equals(hasMetadata.getMetadata().getNamespace())) {
       return Collections.emptySet();
     }
     return ImmutableSet.of(
-        new ResourceID(
-            hasMetadata.getMetadata().getLabels().get(ResponsivePolicyReconciler.NAME_LABEL),
-            hasMetadata.getMetadata().getLabels().get(ResponsivePolicyReconciler.NAMESPACE_LABEL)
-        )
+        new ResourceID(labels.get(ResponsivePolicyReconciler.NAME_LABEL), policyNamespace)
     );
   }
 
@@ -250,7 +297,7 @@ public class KafkaStreamsPolicyPlugin implements PolicyPlugin {
     return ImmutableSet.of(
         new ResourceID(
             policy.getSpec().getApplicationName(),
-            policy.getSpec().getApplicationNamespace())
+            policy.getMetadata().getNamespace())
     );
   }
 }
