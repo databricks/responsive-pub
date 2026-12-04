@@ -40,15 +40,26 @@ public class StoreCommitListener {
     for (final var e : committedOffsets.entrySet()) {
       final TopicPartition p = e.getKey().getPartition();
       for (final ResponsiveStoreRegistration storeRegistration
-          : storeRegistry.getRegisteredStoresForChangelog(p, threadId)) {
-        storeRegistration.callbacks().notifyCommit(e.getValue());
+          : storeRegistry.getRegisteredStoresForChangelog(p)) {
+        // a consumed offset only exists for a topic this app consumes, so it is a source topic
+        // regardless of how the store was classified. Not filtering on the classification keeps
+        // a misclassified source-topic store flushing rather than silently never committing.
+        if (storeRegistration.threadId().equals(threadId)) {
+          storeRegistration.callbacks().notifyCommit(e.getValue());
+        }
       }
     }
+    // a store that materializes a source topic never writes to it, so any offset produced to
+    // that topic partition came from an unrelated writer and must not be treated as the store's
+    // watermark
     for (final var e : writtenOffsets.entrySet()) {
       final TopicPartition p = e.getKey();
       for (final ResponsiveStoreRegistration storeRegistration
-          : storeRegistry.getRegisteredStoresForChangelog(p, threadId)) {
-        storeRegistration.callbacks().notifyCommit(e.getValue());
+          : storeRegistry.getRegisteredStoresForChangelog(p)) {
+        if (storeRegistration.threadId().equals(threadId)
+            && !storeRegistration.sourceTopicChangelog()) {
+          storeRegistration.callbacks().notifyCommit(e.getValue());
+        }
       }
     }
   }

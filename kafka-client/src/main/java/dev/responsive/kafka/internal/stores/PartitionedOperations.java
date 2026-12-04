@@ -15,11 +15,13 @@ package dev.responsive.kafka.internal.stores;
 import static dev.responsive.kafka.api.config.ResponsiveConfig.STORAGE_BACKEND_TYPE_CONFIG;
 import static dev.responsive.kafka.internal.config.InternalSessionConfigs.loadSessionClients;
 import static dev.responsive.kafka.internal.config.InternalSessionConfigs.loadStoreRegistry;
+import static dev.responsive.kafka.internal.config.InternalSessionConfigs.loadTopologyDescription;
 import static dev.responsive.kafka.internal.stores.ResponsiveStoreRegistration.NO_COMMITTED_OFFSET;
 import static dev.responsive.kafka.internal.utils.StoreUtil.numPartitionsForKafkaTopic;
 import static dev.responsive.kafka.internal.utils.StoreUtil.streamThreadId;
 import static org.apache.kafka.streams.processor.internals.ProcessorContextUtils.asInternalProcessorContext;
 import static org.apache.kafka.streams.processor.internals.ProcessorContextUtils.changelogFor;
+import static org.apache.kafka.streams.processor.internals.ResponsiveChangelogUtils.isSourceChangelog;
 
 import dev.responsive.kafka.api.config.ResponsiveConfig;
 import dev.responsive.kafka.api.config.ResponsiveMode;
@@ -95,6 +97,8 @@ public class PartitionedOperations implements KeyValueOperations {
         changelogFor(storeContext, name.kafkaName(), false),
         context.taskId().partition()
     );
+    final boolean sourceChangelog =
+        isSourceChangelog(context, changelog, loadTopologyDescription(appConfigs));
 
     final RemoteKVTable<?> table;
     switch (sessionClients.storageBackend()) {
@@ -148,7 +152,8 @@ public class PartitionedOperations implements KeyValueOperations {
               ? OptionalLong.empty()
               : OptionalLong.of(restoreStartOffset),
           initializedBuffer::flush,
-          streamThreadId()
+          streamThreadId(),
+          sourceChangelog
       );
       storeRegistry.registerStore(registration);
 

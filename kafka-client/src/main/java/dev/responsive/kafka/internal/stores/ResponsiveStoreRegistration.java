@@ -27,6 +27,7 @@ public final class ResponsiveStoreRegistration {
   private final TopicPartition changelogTopicPartition;
   private final StoreCallbacks callbacks;
   private final String threadId;
+  private final boolean sourceTopicChangelog;
   private final InjectedStoreArgs injectedStoreArgs = new InjectedStoreArgs();
 
   private final OptionalLong startOffset; // stored offset during init, (where restore should start)
@@ -39,11 +40,25 @@ public final class ResponsiveStoreRegistration {
       final StoreCallbacks callbacks,
       final String threadId
   ) {
+    // Kafka's source-topic reuse applies to KTable source key-value stores, not
+    // window or session stores. Key-value registrations supply their kind explicitly.
+    this(storeName, changelogTopicPartition, startOffset, callbacks, threadId, false);
+  }
+
+  public ResponsiveStoreRegistration(
+      final String storeName,
+      final TopicPartition changelogTopicPartition,
+      final OptionalLong startOffset,
+      final StoreCallbacks callbacks,
+      final String threadId,
+      final boolean sourceTopicChangelog
+  ) {
     this.storeName = Objects.requireNonNull(storeName);
     this.changelogTopicPartition = Objects.requireNonNull(changelogTopicPartition);
     this.startOffset = startOffset;
     this.callbacks = Objects.requireNonNull(callbacks);
     this.threadId = Objects.requireNonNull(threadId);
+    this.sourceTopicChangelog = sourceTopicChangelog;
     this.log = new LogContext(
         String.format("changelog [%s]", changelogTopicPartition)
     ).logger(ResponsiveStoreRegistration.class);
@@ -72,6 +87,10 @@ public final class ResponsiveStoreRegistration {
 
   public String threadId() {
     return threadId;
+  }
+
+  public boolean sourceTopicChangelog() {
+    return sourceTopicChangelog;
   }
 
   public interface StoreCallbacks {

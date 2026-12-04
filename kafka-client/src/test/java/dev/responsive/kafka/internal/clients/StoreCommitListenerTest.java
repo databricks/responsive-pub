@@ -12,8 +12,10 @@
 
 package dev.responsive.kafka.internal.clients;
 
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import dev.responsive.kafka.internal.stores.ResponsiveStoreRegistration;
 import dev.responsive.kafka.internal.stores.ResponsiveStoreRegistry;
@@ -50,7 +52,8 @@ class StoreCommitListenerTest {
         PARTITION1,
         OptionalLong.of(0),
         store1Callbacks,
-        "thread1"
+        "thread1",
+        true
     ));
     registry.registerStore(new ResponsiveStoreRegistration(
         "store2",
@@ -82,6 +85,96 @@ class StoreCommitListenerTest {
     verifyNoInteractions(store1Callbacks);
   }
 
+  @Test
+  public void shouldNotNotifySourceStoreForProducedOffsetOnSameThread() {
+    sendWrittenOffsets(Map.of(PARTITION1, 456L));
+
+    verifyNoInteractions(store1Callbacks, store2Callbacks);
+  }
+
+  @Test
+  public void shouldUseConsumedNotProducedOffsetForSourceStoreInTransaction() {
+    recordWrittenOffsets(Map.of(PARTITION1, 456L, PARTITION2, 789L));
+    sendCommittedOffsets(Map.of(PARTITION1, 123L));
+
+    verify(store1Callbacks).notifyCommit(123L);
+    verify(store2Callbacks).notifyCommit(789L);
+    verifyNoMoreInteractions(store1Callbacks, store2Callbacks);
+  }
+
+  @Test
+  public void shouldNotifyStoreOnCommittingThreadForConsumedOffsetRegardlessOfClassification() {
+    sendCommittedOffsets(Map.of(PARTITION2, 123L));
+
+    verify(store2Callbacks).notifyCommit(123L);
+    verifyNoMoreInteractions(store2Callbacks);
+    verifyNoInteractions(store1Callbacks);
+  }
+
+  @Test
+  public void shouldUseConsumedNotProducedOffsetForSourceStoreInAtLeastOnceMode() {
+    final var atLeastOnceRecorder = new OffsetRecorder(false, "thread1");
+    new StoreCommitListener(registry, atLeastOnceRecorder);
+    atLeastOnceRecorder.getProducerListener().onSendCompleted(new RecordMetadata(
+        PARTITION1, 456L, 0, 0, 0, 0));
+
+    atLeastOnceRecorder.getConsumerListener().onConsumerCommit(
+        Map.of(PARTITION1, new OffsetAndMetadata(123L)));
+
+    verify(store1Callbacks).notifyCommit(123L);
+    verifyNoMoreInteractions(store1Callbacks);
+    verifyNoInteractions(store2Callbacks);
+  }
+
+  @Test
+  public void shouldIgnoreConsumedOffsetsForSourceStoreOnAnotherThread() {
+    final var otherCallbacks = mock(ResponsiveStoreRegistration.StoreCallbacks.class);
+    final var otherPartition = new TopicPartition("other-source", 3);
+    registry.registerStore(new ResponsiveStoreRegistration(
+        "other-store", otherPartition, OptionalLong.of(0), otherCallbacks, "thread2", true));
+
+    sendCommittedOffsets(Map.of(otherPartition, 456L, PARTITION1, 123L));
+
+    verify(store1Callbacks).notifyCommit(123L);
+    verifyNoInteractions(store2Callbacks, otherCallbacks);
+  }
+
+  @Test
+  public void shouldDiscardOffsetsAfterTransactionAbort() {
+    recordWrittenOffsets(Map.of(PARTITION2, 456L));
+    offsetRecorder.getProducerListener().onSendOffsetsToTransaction(
+        Map.of(PARTITION1, new OffsetAndMetadata(123L)), "group");
+    offsetRecorder.getProducerListener().onAbort();
+    offsetRecorder.getProducerListener().onProducerCommit();
+
+    verifyNoInteractions(store1Callbacks, store2Callbacks);
+  }
+
+  @Test
+  public void shouldIgnoreWritesToStoresOnAnotherThread() {
+    final var otherCallbacks = mock(ResponsiveStoreRegistration.StoreCallbacks.class);
+    final var otherPartition = new TopicPartition("other-source", 3);
+    registry.registerStore(new ResponsiveStoreRegistration(
+        "other-store", otherPartition, OptionalLong.of(0), otherCallbacks, "thread2"));
+
+    sendWrittenOffsets(Map.of(otherPartition, 456L, PARTITION2, 123L));
+
+    verify(store2Callbacks).notifyCommit(123L);
+    verifyNoInteractions(store1Callbacks, otherCallbacks);
+  }
+
+  @Test
+  public void shouldNotifyOnlyTheMatchingThreadDuringOverlappingRegistrations() {
+    final var otherCallbacks = mock(ResponsiveStoreRegistration.StoreCallbacks.class);
+    registry.registerStore(new ResponsiveStoreRegistration(
+        "store2", PARTITION2, OptionalLong.of(0), otherCallbacks, "thread2"));
+
+    sendWrittenOffsets(Map.of(PARTITION2, 123L));
+
+    verify(store2Callbacks).notifyCommit(123L);
+    verifyNoInteractions(otherCallbacks, store1Callbacks);
+  }
+
   private void sendCommittedOffsets(final Map<TopicPartition, Long> offsets) {
     offsetRecorder.getProducerListener().onSendOffsetsToTransaction(
         offsets.entrySet().stream()
@@ -92,6 +185,11 @@ class StoreCommitListenerTest {
   }
 
   private void sendWrittenOffsets(final Map<TopicPartition, Long> offsets) {
+    recordWrittenOffsets(offsets);
+    offsetRecorder.getProducerListener().onProducerCommit();
+  }
+
+  private void recordWrittenOffsets(final Map<TopicPartition, Long> offsets) {
     for (final var e : offsets.entrySet()) {
       offsetRecorder.getProducerListener().onSendCompleted(new RecordMetadata(
           e.getKey(),
@@ -102,6 +200,5 @@ class StoreCommitListenerTest {
           0
       ));
     }
-    offsetRecorder.getProducerListener().onProducerCommit();
   }
 }
