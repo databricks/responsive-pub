@@ -1,11 +1,33 @@
+{{- $roleName := printf "%s-responsive-role" (include "responsive-operator.fullname" .) }}
+{{- $scopes := .Values.watchNamespaces | default (list "") }}
+{{- range $scopes }}
+---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole 
+kind: {{ if . }}Role{{ else }}ClusterRole{{ end }}
 metadata:
-  name: {{ printf "%s-responsive-role" (include "responsive-operator.fullname" .)  }}
+  name: {{ $roleName }}
+  {{- if . }}
+  namespace: {{ . }}
+  {{- end }}
   labels:
-    {{- include "responsive-operator.role.labels" . | nindent 4 }}
+    {{- include "responsive-operator.role.labels" $ | nindent 4 }}
 rules:
 - apiGroups:
   - application.responsive.dev
-  resources: ["*"]
-  verbs: ["*"]
+  resources:
+  - responsivepolicies
+  verbs:
+  - get
+  - list
+  - watch
+  - patch
+  - update
+- apiGroups:
+  - application.responsive.dev
+  resources:
+  - responsivepolicies/status
+  verbs:
+  - get
+  - patch
+  - update
+{{- end }}

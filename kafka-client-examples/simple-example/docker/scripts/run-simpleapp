@@ -8,13 +8,30 @@ EXPORTER_OPTS="-javaagent:/usr/share/java/responsive-simpleapp/opentelemetry-jav
 -Dotel.metric.export.interval=10000
 "
 
-JMX_OPTS="-Dcom.sun.management.jmxremote=true
+# Remote JMX is off by default. Set ENABLE_REMOTE_JMX=true to expose it; the
+# listener then requires password authentication and TLS, so these must be set:
+#   JMX_PASSWORD_FILE, JMX_ACCESS_FILE  - standard JMX password/access files (not world readable)
+#   JMX_SSL_CONFIG_FILE  - properties file with the javax.net.ssl.keyStore* settings used only
+#                          by the JMX listener (keeps the keystore password off the command line)
+JMX_OPTS=""
+if [ "${ENABLE_REMOTE_JMX}" = "true" ]; then
+  for required in JMX_PASSWORD_FILE JMX_ACCESS_FILE JMX_SSL_CONFIG_FILE; do
+    if [ -z "$(printenv ${required})" ]; then
+      echo "ENABLE_REMOTE_JMX=true requires ${required} to be set" >&2
+      exit 1
+    fi
+  done
+  JMX_OPTS="-Dcom.sun.management.jmxremote=true
 -Dcom.sun.management.jmxremote.port=7192
--Dcom.sun.management.jmxremote.authenticate=false
--Dcom.sun.management.jmxremote.ssl=false
--Dcom.sun.management.jmxremote.local.only=false
 -Dcom.sun.management.jmxremote.rmi.port=7192
+-Dcom.sun.management.jmxremote.authenticate=true
+-Dcom.sun.management.jmxremote.password.file=${JMX_PASSWORD_FILE}
+-Dcom.sun.management.jmxremote.access.file=${JMX_ACCESS_FILE}
+-Dcom.sun.management.jmxremote.ssl=true
+-Dcom.sun.management.jmxremote.local.only=false
+-Dcom.sun.management.jmxremote.ssl.config.file=${JMX_SSL_CONFIG_FILE}
 -Djava.rmi.server.hostname=${POD_IP}
 "
+fi
 
 java -Dorg.apache.logging.log4j.level=INFO ${EXPORTER_OPTS} ${JMX_OPTS}  -cp "/usr/share/java/responsive-simpleapp/*" dev.responsive.examples.simpleapp.Main ${CONFIG_PATH}

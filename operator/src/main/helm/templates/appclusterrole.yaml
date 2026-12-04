@@ -1,28 +1,34 @@
+{{- $roleName := printf "%s-app-role" (include "responsive-operator.fullname" .) }}
+{{- /* Cluster-wide by default; Roles in each of watchNamespaces when it is set. */}}
+{{- $scopes := .Values.watchNamespaces | default (list "") }}
+{{- range $scopes }}
+---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole 
+kind: {{ if . }}Role{{ else }}ClusterRole{{ end }}
 metadata:
-  name: {{ printf "%s-app-role" (include "responsive-operator.fullname" .)  }}
+  name: {{ $roleName }}
+  {{- if . }}
+  namespace: {{ . }}
+  {{- end }}
   labels:
-    {{- include "responsive-operator.role.labels" . | nindent 4 }}
+    {{- include "responsive-operator.role.labels" $ | nindent 4 }}
 rules:
 - apiGroups:
   - apps
   resources:
   - deployments
   - statefulsets
-  - replicasets
   verbs:
   - get
   - list
   - patch
-  - update
   - watch
 - apiGroups:
-  - '*'
+  - ""
   resources:
   - pods
   verbs:
   - get
   - list
-  - watch
   - delete
+{{- end }}

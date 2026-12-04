@@ -1,14 +1,22 @@
+{{- $roleName := printf "%s-app-role" (include "responsive-operator.fullname" .) }}
+{{- $scopes := .Values.watchNamespaces | default (list "") }}
+{{- range $scopes }}
+---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: {{ if . }}RoleBinding{{ else }}ClusterRoleBinding{{ end }}
 metadata:
-  name: {{ printf "%s-app-rolebinding" (include "responsive-operator.fullname" .)  }}
+  name: {{ printf "%s-app-rolebinding" (include "responsive-operator.fullname" $) }}
+  {{- if . }}
+  namespace: {{ . }}
+  {{- end }}
   labels:
-    {{- include "responsive-operator.role.labels" . | nindent 4 }}
+    {{- include "responsive-operator.role.labels" $ | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: {{ printf "%s-app-role" (include "responsive-operator.fullname" .)  }}
+  kind: {{ if . }}Role{{ else }}ClusterRole{{ end }}
+  name: {{ $roleName }}
 subjects:
 - kind: ServiceAccount
-  name: {{ include "responsive-operator.serviceAccountName" . }}
-  namespace: {{ .Release.Namespace }}
+  name: {{ include "responsive-operator.serviceAccountName" $ }}
+  namespace: {{ $.Release.Namespace }}
+{{- end }}

@@ -10,4 +10,7 @@ RUN update-alternatives --install /usr/bin/java java /usr/lib/jvm/jdk-21.*/bin/j
 COPY libs/*.jar /usr/share/java/responsive-e2etest/
 COPY scripts/* /
 
+RUN groupadd -g 2000 responsive && useradd -m -u 1000 -g 2000 responsive-e2etest
+USER responsive-e2etest:responsive
+
 CMD /run-e2etest

@@ -24,7 +24,7 @@ RUN update-alternatives --install /usr/bin/java java /usr/lib/jvm/jdk-21.*/bin/j
 COPY libs/*.jar /usr/share/java/responsive-operator/
 COPY scripts/* /
 
-RUN groupadd -g 2000 responsive && useradd -g 2000 responsive-operator
+RUN groupadd -g 2000 responsive && useradd -u 1000 -g 2000 responsive-operator
 USER responsive-operator:responsive
 
 CMD /run-operator

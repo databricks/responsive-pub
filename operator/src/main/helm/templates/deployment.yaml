@@ -1,3 +1,8 @@
+{{- range .Values.watchNamespaces }}
+{{- if not . }}
+{{- fail "watchNamespaces must not contain empty entries" }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -33,6 +38,8 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ['bash', '/init-operator']
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
           env:
               - name: LOGGING_KAFKA_EP
                 value: {{ .Values.logging.kafka.endpoint }}
@@ -63,7 +70,7 @@ spec:
               - name: LOGGING_TOPIC
                 value: {{ .Values.logging.kafka.topic }}
               - name: OPERATOR_OPTS
-                value: {{ .Values.operatorOpts }}
+                value: {{ trim (printf "%s %s" (.Values.operatorOpts | default "") (ternary (printf "-namespaces %s" (join "," .Values.watchNamespaces)) "" (not (empty .Values.watchNamespaces)))) | quote }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
@@ -80,6 +87,7 @@ spec:
             defaultMode: 0444
         - name: secretcfg
           emptyDir:
+            medium: Memory
             sizeLimit: 4Mi
         {{- if ne .Values.logging.kafka.keySecret "" }}
         - name: logging-kafka-key
