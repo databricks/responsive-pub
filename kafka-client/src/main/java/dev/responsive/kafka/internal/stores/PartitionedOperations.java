@@ -101,9 +101,6 @@ public class PartitionedOperations implements KeyValueOperations {
       case CASSANDRA:
         table = createCassandra(params, config, sessionClients, changelog.topic(), ttlResolver);
         break;
-      case MONGO_DB:
-        table = createMongo(params, sessionClients, ttlResolver, config);
-        break;
       case IN_MEMORY:
         table = createInMemory(params, ttlResolver, config);
         break;
@@ -150,17 +147,7 @@ public class PartitionedOperations implements KeyValueOperations {
           restoreStartOffset == NO_COMMITTED_OFFSET
               ? OptionalLong.empty()
               : OptionalLong.of(restoreStartOffset),
-          new ResponsiveStoreRegistration.StoreCallbacks() {
-            @Override
-            public void notifyCommit(long committedOffset) {
-              initializedBuffer.flush(committedOffset);
-            }
-
-            @Override
-            public byte[] checkpoint() {
-              return table.checkpoint();
-            }
-          },
+          initializedBuffer::flush,
           streamThreadId()
       );
       storeRegistry.registerStore(registration);
@@ -246,15 +233,6 @@ public class PartitionedOperations implements KeyValueOperations {
       default:
         throw new IllegalArgumentException("Unexpected schema type " + params.schemaType());
     }
-  }
-
-  private static RemoteKVTable<?> createMongo(
-      final ResponsiveKeyValueParams params,
-      final SessionClients sessionClients,
-      final Optional<TtlResolver<?, ?>> ttlResolver,
-      final ResponsiveConfig config
-  ) throws InterruptedException, TimeoutException {
-    return sessionClients.mongoClient().kvTable(params.name().tableName(), ttlResolver, config);
   }
 
   @SuppressWarnings("rawtypes")

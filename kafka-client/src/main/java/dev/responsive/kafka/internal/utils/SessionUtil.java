@@ -25,21 +25,11 @@ import com.datastax.oss.driver.api.core.CqlSessionBuilder;
 import com.datastax.oss.driver.api.core.config.DefaultDriverOption;
 import com.datastax.oss.driver.api.core.config.DriverConfigLoader;
 import com.datastax.oss.driver.internal.core.session.throttling.ConcurrencyLimitingRequestThrottler;
-import com.mongodb.ConnectionString;
-import com.mongodb.MongoClientSettings;
-import com.mongodb.MongoException;
-import com.mongodb.ReadConcern;
-import com.mongodb.WriteConcern;
-import com.mongodb.client.MongoClient;
-import com.mongodb.client.MongoClients;
-import com.mongodb.client.MongoDatabase;
 import dev.responsive.kafka.internal.db.ResponsiveRetryPolicy;
-import dev.responsive.kafka.internal.db.mongo.MongoTelemetryListener;
 import dev.responsive.kafka.internal.metrics.CassandraMetricsFactory;
 import dev.responsive.kafka.internal.metrics.ResponsiveMetrics;
 import java.net.InetSocketAddress;
 import javax.annotation.Nullable;
-import org.bson.Document;
 
 /**
  * This is a utility to help creating a session to connect to the remote
@@ -94,36 +84,4 @@ public final class SessionUtil {
         .build();
   }
 
-  public static MongoClient connect(
-      final String connectionString,
-      final String additionalParams,
-      @Nullable final ResponsiveMetrics metrics
-  ) {
-    final String connectionStringWithParams = additionalParams.equals("")
-        ? connectionString
-        : connectionString + "/?" + additionalParams;
-
-    final MongoClientSettings.Builder settingsBuilder = MongoClientSettings.builder()
-        .applyConnectionString(new ConnectionString(connectionString))
-        .readConcern(ReadConcern.MAJORITY)
-        .writeConcern(WriteConcern.MAJORITY);
-
-    if (metrics != null) {
-      settingsBuilder.addCommandListener(new MongoTelemetryListener(metrics));
-    }
-
-    MongoClientSettings settings = settingsBuilder.build();
-
-    // Create a new client and connect to the server
-    MongoClient mongoClient = MongoClients.create(settings);
-    try {
-      // Send a ping to confirm a successful connection
-      MongoDatabase database = mongoClient.getDatabase("admin");
-      database.runCommand(new Document("ping", 1));
-      System.out.println("Pinged your deployment. You successfully connected to MongoDB!");
-      return mongoClient;
-    } catch (MongoException e) {
-      throw new RuntimeException(e);
-    }
-  }
 }

@@ -170,7 +170,6 @@ public class CommitBufferTest {
         .build();
     client = new CassandraClient(session, config);
     sessionClients = new SessionClients(
-        Optional.empty(),
         Optional.of(client),
         StorageBackend.CASSANDRA,
         admin

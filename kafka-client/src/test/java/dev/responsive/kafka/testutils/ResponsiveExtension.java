@@ -17,7 +17,6 @@ import static dev.responsive.kafka.api.config.ResponsiveConfig.CASSANDRA_DATACEN
 import static dev.responsive.kafka.api.config.ResponsiveConfig.CASSANDRA_DESIRED_NUM_PARTITION_CONFIG;
 import static dev.responsive.kafka.api.config.ResponsiveConfig.CASSANDRA_HOSTNAME_CONFIG;
 import static dev.responsive.kafka.api.config.ResponsiveConfig.CASSANDRA_PORT_CONFIG;
-import static dev.responsive.kafka.api.config.ResponsiveConfig.MONGO_CONNECTION_STRING_CONFIG;
 import static dev.responsive.kafka.api.config.ResponsiveConfig.RESPONSIVE_ENV_CONFIG;
 import static dev.responsive.kafka.api.config.ResponsiveConfig.RESPONSIVE_LICENSE_CONFIG;
 import static dev.responsive.kafka.api.config.ResponsiveConfig.RESPONSIVE_ORG_CONFIG;
@@ -41,7 +40,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.CassandraContainer;
 import org.testcontainers.containers.KafkaContainer;
-import org.testcontainers.containers.MongoDBContainer;
 import org.testcontainers.lifecycle.Startables;
 
 public class ResponsiveExtension
@@ -56,11 +54,10 @@ public class ResponsiveExtension
       .withEnv("KAFKA_GROUP_MIN_SESSION_TIMEOUT_MS", "1000")
       .withEnv("KAFKA_GROUP_MAX_SESSION_TIMEOUT_MS", "60000")
       .withReuse(true);
-  public static MongoDBContainer mongo = new MongoDBContainer(TestConstants.MONGODB);
 
   public static Admin admin;
 
-  public StorageBackend backend = StorageBackend.MONGO_DB;
+  public StorageBackend backend = StorageBackend.CASSANDRA;
 
   static {
     startAll();
@@ -73,7 +70,7 @@ public class ResponsiveExtension
     LOG.info("Starting up Responsive test harness at {}", start);
 
     final var kafkaFuture = Startables.deepStart(kafka);
-    final var storageFuture = Startables.deepStart(cassandra, mongo);
+    final var storageFuture = Startables.deepStart(cassandra);
     try {
       kafkaFuture.get();
       admin = Admin.create(Map.of(BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers()));
@@ -89,7 +86,6 @@ public class ResponsiveExtension
 
   public static void stopAll() {
     cassandra.stop();
-    mongo.stop();
     kafka.stop();
     admin.close();
   }
@@ -108,7 +104,6 @@ public class ResponsiveExtension
   ) throws ParameterResolutionException {
     return parameterContext.getParameter().getType().equals(CassandraContainer.class)
         || parameterContext.getParameter().getType().equals(KafkaContainer.class)
-        || parameterContext.getParameter().getType().equals(MongoDBContainer.class)
         || parameterContext.getParameter().getType().equals(Admin.class)
         || isContainerConfig(parameterContext);
   }
@@ -120,8 +115,6 @@ public class ResponsiveExtension
   ) throws ParameterResolutionException {
     if (parameterContext.getParameter().getType() == CassandraContainer.class) {
       return cassandra;
-    } else if (parameterContext.getParameter().getType() == MongoDBContainer.class) {
-      return mongo;
     } else if (parameterContext.getParameter().getType() == KafkaContainer.class) {
       return kafka;
     } else if (parameterContext.getParameter().getType() == Admin.class) {
@@ -138,17 +131,12 @@ public class ResponsiveExtension
 
       if (backend == StorageBackend.CASSANDRA) {
         map.put(STORAGE_BACKEND_TYPE_CONFIG, StorageBackend.CASSANDRA.name());
-      } else if (backend == StorageBackend.MONGO_DB) {
-        map.put(STORAGE_BACKEND_TYPE_CONFIG, StorageBackend.MONGO_DB.name());
       }
 
-      // throw in configuration for both backends since som tests are parameterized with both
-      // cassandra and mongo
       map.put(CASSANDRA_HOSTNAME_CONFIG, cassandra.getContactPoint().getHostName());
       map.put(CASSANDRA_PORT_CONFIG, cassandra.getContactPoint().getPort());
       map.put(CASSANDRA_DATACENTER_CONFIG, cassandra.getLocalDatacenter());
 
-      map.put(MONGO_CONNECTION_STRING_CONFIG, mongo.getConnectionString());
 
       if (parameterContext.getParameter().getType().equals(Map.class)) {
         return map;

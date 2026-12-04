@@ -26,7 +26,6 @@ import dev.responsive.kafka.internal.db.BatchFlusher;
 import dev.responsive.kafka.internal.db.RemoteSessionTable;
 import dev.responsive.kafka.internal.db.SessionFlushManager;
 import dev.responsive.kafka.internal.db.SessionKeySpec;
-import dev.responsive.kafka.internal.db.mongo.ResponsiveMongoClient;
 import dev.responsive.kafka.internal.db.partitioning.SessionSegmentPartitioner;
 import dev.responsive.kafka.internal.metrics.ResponsiveRestoreListener;
 import dev.responsive.kafka.internal.utils.Iterators;
@@ -149,23 +148,8 @@ public class SessionOperationsImpl implements SessionOperations {
       final SessionSegmentPartitioner partitioner
   ) throws InterruptedException, TimeoutException {
     throw new UnsupportedOperationException(
-        "Only responsive.storage.backend=MONGO_DB currently supports session windows.");
-  }
-
-  private static RemoteSessionTable<?> createMongo(
-      final ResponsiveSessionParams params,
-      final SessionClients clients,
-      final SessionSegmentPartitioner partitioner,
-      final ResponsiveConfig config
-  ) throws InterruptedException, TimeoutException {
-    final ResponsiveMongoClient client = clients.mongoClient();
-
-    switch (params.schemaType()) {
-      case SESSION:
-        return client.sessionTable(params.name().tableName(), partitioner, config);
-      default:
-        throw new IllegalArgumentException(params.schemaType().name());
-    }
+        "CASSANDRA does not support Responsive session stores. Use a built-in Kafka Streams "
+            + "session store instead.");
   }
 
   private static RemoteSessionTable<?> createRemoteSessionTable(
@@ -178,8 +162,6 @@ public class SessionOperationsImpl implements SessionOperations {
     switch (sessionClients.storageBackend()) {
       case CASSANDRA:
         return createCassandra(params, sessionClients, partitioner);
-      case MONGO_DB:
-        return createMongo(params, sessionClients, partitioner, config);
       case NONE:
         log.error("Must configure a storage backend type using the config {}",
                   STORAGE_BACKEND_TYPE_CONFIG);

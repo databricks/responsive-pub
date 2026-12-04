@@ -95,7 +95,4 @@ public interface RemoteKVTable<S> extends RemoteTable<Bytes, S> {
    */
   long approximateNumEntries(int kafkaPartition);
 
-  default byte[] checkpoint() {
-    throw new UnsupportedOperationException("checkpoints not supported for this store type");
-  }
 }

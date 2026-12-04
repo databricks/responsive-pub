@@ -23,11 +23,6 @@ import com.datastax.oss.driver.api.core.servererrors.WriteFailureException;
 import com.datastax.oss.driver.api.core.servererrors.WriteTimeoutException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.mongodb.MongoNodeIsRecoveringException;
-import com.mongodb.MongoNotPrimaryException;
-import com.mongodb.MongoQueryException;
-import com.mongodb.MongoSocketReadException;
-import com.mongodb.MongoTimeoutException;
 import java.net.ConnectException;
 import java.util.LinkedList;
 import java.util.List;
@@ -110,10 +105,6 @@ public class UncaughtStreamsAntithesisHandler implements StreamsUncaughtExceptio
         DriverTimeoutException.class,
         InjectedE2ETestException.class,
         InvalidProducerEpochException.class,
-        MongoNodeIsRecoveringException.class,
-        MongoNotPrimaryException.class,
-        MongoSocketReadException.class,
-        MongoTimeoutException.class,
         ProducerFencedException.class,
         ReadFailureException.class,
         ReadTimeoutException.class,
@@ -128,12 +119,6 @@ public class UncaughtStreamsAntithesisHandler implements StreamsUncaughtExceptio
       if (c.isInstance(throwable)) {
         return Optional.empty();
       }
-    }
-
-    if (throwable instanceof MongoQueryException && throwable.getMessage().contains(
-            "Command failed with error 13436 (NotPrimaryOrSecondary)")
-    ) {
-      return Optional.empty();
     }
 
     seen.add(throwable);

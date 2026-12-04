@@ -74,7 +74,6 @@ public class ResponsiveE2EApplicationTestExtension implements BeforeAllCallback,
         break;
       case IN_MEMORY:
         break;
-      case MONGO_DB:
       default:
         throw new IllegalStateException("Unexpected value: " + backend);
     }

@@ -14,7 +14,6 @@ package dev.responsive.kafka.internal.utils;
 
 import dev.responsive.kafka.api.config.StorageBackend;
 import dev.responsive.kafka.internal.db.CassandraClient;
-import dev.responsive.kafka.internal.db.mongo.ResponsiveMongoClient;
 import dev.responsive.kafka.internal.metrics.ResponsiveMetrics;
 import dev.responsive.kafka.internal.metrics.ResponsiveRestoreListener;
 import java.util.Optional;
@@ -29,7 +28,6 @@ import org.slf4j.LoggerFactory;
 public class SessionClients {
   private static final Logger LOG = LoggerFactory.getLogger(SessionClients.class);
 
-  private final Optional<ResponsiveMongoClient> mongoClient;
   private final Optional<CassandraClient> cassandraClient;
   private final StorageBackend storageBackend;
   private final Admin admin;
@@ -40,12 +38,10 @@ public class SessionClients {
   private ResponsiveRestoreListener restoreListener;
 
   public SessionClients(
-      final Optional<ResponsiveMongoClient> mongoClient,
       final Optional<CassandraClient> cassandraClient,
       final StorageBackend storageBackend,
       final Admin admin
   ) {
-    this.mongoClient = mongoClient;
     this.cassandraClient = cassandraClient;
     this.storageBackend = storageBackend;
     this.admin = admin;
@@ -66,24 +62,6 @@ public class SessionClients {
 
   public StorageBackend storageBackend() {
     return storageBackend;
-  }
-
-  public ResponsiveMongoClient mongoClient() {
-    if (storageBackend != StorageBackend.MONGO_DB) {
-      final IllegalStateException fatalException =
-          new IllegalStateException("Storage backend was " + storageBackend + " not mongoDB");
-      LOG.error(fatalException.getMessage(), fatalException);
-      throw fatalException;
-    }
-
-    if (mongoClient.isEmpty()) {
-      final IllegalStateException fatalException =
-          new IllegalStateException("MongoDB client was missing");
-      LOG.error(fatalException.getMessage(), fatalException);
-      throw fatalException;
-    }
-
-    return mongoClient.get();
   }
 
   public CassandraClient cassandraClient() {
@@ -118,7 +96,6 @@ public class SessionClients {
 
   public void closeAll() {
     cassandraClient.ifPresent(CassandraClient::shutdown);
-    mongoClient.ifPresent(ResponsiveMongoClient::close);
     admin.close();
 
     if (restoreListener != null) {

@@ -15,7 +15,10 @@ package dev.responsive.kafka.api;
 import static java.lang.Long.parseLong;
 import static java.util.Arrays.asList;
 import static org.hamcrest.Matchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.responsive.kafka.api.stores.ResponsiveSessionParams;
 import dev.responsive.kafka.api.stores.ResponsiveStores;
 import dev.responsive.kafka.api.stores.ResponsiveWindowParams;
 import java.time.Duration;
@@ -35,6 +38,7 @@ import org.apache.kafka.streams.Topology;
 import org.apache.kafka.streams.TopologyTestDriver;
 import org.apache.kafka.streams.kstream.Consumed;
 import org.apache.kafka.streams.kstream.KStream;
+import org.apache.kafka.streams.kstream.SessionWindows;
 import org.apache.kafka.streams.kstream.TimeWindows;
 import org.hamcrest.MatcherAssert;
 import org.junit.jupiter.api.Test;
@@ -72,6 +76,30 @@ public class ResponsiveTopologyTestDriverWindowStoreTest {
         asList(1L, 3L, 3L, 7L, 8L, 7L)
     ));
     driver.close();
+  }
+
+  @Test
+  public void shouldExplainThatCassandraDoesNotSupportSessionStores() {
+    final StreamsBuilder builder = new StreamsBuilder();
+    builder.<String, Long>stream("input")
+        .groupByKey()
+        .windowedBy(SessionWindows.ofInactivityGapWithNoGrace(windowSize))
+        .count(ResponsiveStores.sessionMaterialized(
+            ResponsiveSessionParams.session("session", windowSize)))
+        .toStream();
+
+    final Properties props = new Properties();
+    props.put(StreamsConfig.DEFAULT_KEY_SERDE_CLASS_CONFIG, Serdes.StringSerde.class);
+    props.put(StreamsConfig.DEFAULT_VALUE_SERDE_CLASS_CONFIG, Serdes.LongSerde.class);
+    final var error = assertThrows(RuntimeException.class,
+        () -> new ResponsiveTopologyTestDriver(builder.build(), props, Instant.EPOCH));
+    Throwable cause = error;
+    while (cause.getCause() != null) {
+      cause = cause.getCause();
+    }
+    assertTrue(cause instanceof UnsupportedOperationException, "Unexpected failure: " + cause);
+    assertTrue(cause.getMessage().contains("CASSANDRA"));
+    assertTrue(cause.getMessage().contains("built-in Kafka Streams"));
   }
 
   private ResponsiveTopologyTestDriver setupDriver(final ResponsiveWindowParams storeParams) {

@@ -12,7 +12,6 @@
 
 package dev.responsive.kafka.integration;
 
-import static dev.responsive.kafka.api.config.ResponsiveConfig.MONGO_CONNECTION_STRING_CONFIG;
 import static dev.responsive.kafka.testutils.IntegrationTestUtils.getCassandraValidName;
 import static dev.responsive.kafka.testutils.IntegrationTestUtils.pipeInput;
 import static dev.responsive.kafka.testutils.IntegrationTestUtils.slurpPartition;
@@ -57,14 +56,12 @@ import dev.responsive.kafka.internal.db.CassandraClient;
 import dev.responsive.kafka.internal.db.CassandraClientFactory;
 import dev.responsive.kafka.internal.db.DefaultCassandraClientFactory;
 import dev.responsive.kafka.internal.db.RemoteKVTable;
-import dev.responsive.kafka.internal.db.mongo.CollectionCreationOptions;
-import dev.responsive.kafka.internal.db.mongo.MongoKVTable;
+import dev.responsive.kafka.internal.db.partitioning.SubPartitioner;
 import dev.responsive.kafka.internal.db.partitioning.TablePartitioner;
 import dev.responsive.kafka.internal.db.spec.DefaultTableSpec;
 import dev.responsive.kafka.internal.metrics.ResponsiveMetrics;
 import dev.responsive.kafka.internal.stores.SchemaTypes.KVSchema;
 import dev.responsive.kafka.internal.stores.TtlResolver;
-import dev.responsive.kafka.internal.utils.SessionUtil;
 import dev.responsive.kafka.testutils.IntegrationTestUtils;
 import dev.responsive.kafka.testutils.IntegrationTestUtils.MockResponsiveKafkaStreams;
 import dev.responsive.kafka.testutils.ResponsiveConfigParam;
@@ -75,6 +72,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -177,9 +175,7 @@ public class ResponsiveKeyValueStoreRestoreIntegrationTest {
 
       // Make sure changelog is even w/ cassandra
       final ResponsiveConfig config = ResponsiveConfig.responsiveConfig(properties);
-      final RemoteKVTable<?> table = remoteKVTable(type, defaultFactory, config, changelog);
-
-      final long cassandraOffset = table.lastWrittenOffset(0);
+      final long cassandraOffset = remoteOffset(type, defaultFactory, config, changelog);
       assertThat(cassandraOffset, greaterThan(0L));
 
       final List<ConsumerRecord<Long, Long>> changelogRecords
@@ -303,11 +299,7 @@ public class ResponsiveKeyValueStoreRestoreIntegrationTest {
 
     // Make sure changelog is ahead of remote
     final ResponsiveConfig config = ResponsiveConfig.responsiveConfig(properties);
-    final RemoteKVTable<?> table;
-
-    table = remoteKVTable(type, defaultFactory, config, changelog);
-
-    final long remoteOffset = table.lastWrittenOffset(0);
+    final long remoteOffset = remoteOffset(type, defaultFactory, config, changelog);
     assertThat(remoteOffset, greaterThan(0L));
 
     final long changelogOffset = admin.listOffsets(Map.of(changelog, OffsetSpec.latest())).all()
@@ -343,42 +335,28 @@ public class ResponsiveKeyValueStoreRestoreIntegrationTest {
     assertThat(firstOffset(inputTbl), is(0L));
   }
 
-  private RemoteKVTable<?> remoteKVTable(
+  private long remoteOffset(
       final KVSchema type,
       final CassandraClientFactory defaultFactory,
       final ResponsiveConfig config,
       final TopicPartition changelog
   ) throws InterruptedException, TimeoutException {
-    final RemoteKVTable<?> table;
-
-    if (type == KVSchema.FACT) {
-      final CassandraClient cassandraClient = defaultFactory.createClient(
-          defaultFactory.createCqlSession(config, null),
-          config);
-
-      table = cassandraClient.factFactory()
-          .create(new DefaultTableSpec(
-              aggName(),
-              TablePartitioner.defaultPartitioner(),
-              TtlResolver.NO_TTL,
-              config
-          ));
-
-    } else if (type == KVSchema.KEY_VALUE) {
-      final var connectionString = config.getPassword(MONGO_CONNECTION_STRING_CONFIG).value();
-      final var mongoClient = SessionUtil.connect(connectionString, "", null);
-      table = new MongoKVTable(
-          mongoClient,
-          aggName(),
-          CollectionCreationOptions.fromConfig(config),
-          TtlResolver.NO_TTL,
-          config
-      );
-      table.init(0);
-    } else {
-      throw new IllegalArgumentException("Unsupported type: " + type);
+    try (final CqlSession session = defaultFactory.createCqlSession(config, null)) {
+      final CassandraClient cassandraClient = defaultFactory.createClient(session, config);
+      final var partitioner = type == KVSchema.FACT
+          ? TablePartitioner.defaultPartitioner()
+          : SubPartitioner.create(OptionalInt.empty(), 1, aggName(), config, changelog.topic());
+      final var spec = new DefaultTableSpec(aggName(), partitioner, TtlResolver.NO_TTL, config);
+      final RemoteKVTable<?> table;
+      if (type == KVSchema.FACT) {
+        table = cassandraClient.factFactory().create(spec);
+      } else if (type == KVSchema.KEY_VALUE) {
+        table = cassandraClient.kvFactory().create(spec);
+      } else {
+        throw new IllegalArgumentException("Unsupported type: " + type);
+      }
+      return table.lastWrittenOffset(changelog.partition());
     }
-    return table;
   }
 
   private Optional<ConsumerRecord<Long, Long>> readLastOutputRecord(
@@ -537,13 +515,7 @@ public class ResponsiveKeyValueStoreRestoreIntegrationTest {
   private Map<String, Object> getMutableProperties(final KVSchema type) {
     final Map<String, Object> properties = new HashMap<>(responsiveProps);
 
-    if (type == KVSchema.FACT) {
-      properties.put(ResponsiveConfig.STORAGE_BACKEND_TYPE_CONFIG, StorageBackend.CASSANDRA.name());
-    } else if (type == KVSchema.KEY_VALUE) {
-      properties.put(ResponsiveConfig.STORAGE_BACKEND_TYPE_CONFIG, StorageBackend.MONGO_DB.name());
-    } else {
-      throw new IllegalArgumentException("Unexpected schema type: " + type.name());
-    }
+    properties.put(ResponsiveConfig.STORAGE_BACKEND_TYPE_CONFIG, StorageBackend.CASSANDRA.name());
 
     properties.put(KEY_SERIALIZER_CLASS_CONFIG, LongSerializer.class);
     properties.put(VALUE_SERIALIZER_CLASS_CONFIG, LongSerializer.class);

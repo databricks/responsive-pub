@@ -131,7 +131,7 @@ class ResponsiveKafkaClientSupplierTest {
         .thenReturn(commitMetricListener);
     lenient().when(factories.createOffsetRecorder(anyBoolean(), any())).thenReturn(offsetRecorder);
 
-    supplier = supplier(CONFIGS, StorageBackend.MONGO_DB);
+    supplier = supplier(CONFIGS, StorageBackend.CASSANDRA);
   }
 
   @Test
@@ -140,7 +140,7 @@ class ResponsiveKafkaClientSupplierTest {
     final var config = configsWithOverrides(
         PRODUCER_CONFIGS,
         Map.of(StreamsConfig.PROCESSING_GUARANTEE_CONFIG, StreamsConfig.AT_LEAST_ONCE));
-    final var supplier = supplier(config, StorageBackend.MONGO_DB);
+    final var supplier = supplier(config, StorageBackend.CASSANDRA);
 
     // when:
     final var producer = supplier.getProducer(config);
@@ -155,7 +155,7 @@ class ResponsiveKafkaClientSupplierTest {
     final var config = configsWithOverrides(
         CONSUMER_CONFIGS,
         Map.of(StreamsConfig.PROCESSING_GUARANTEE_CONFIG, StreamsConfig.AT_LEAST_ONCE));
-    final var supplier = supplier(config, StorageBackend.MONGO_DB);
+    final var supplier = supplier(config, StorageBackend.CASSANDRA);
 
     // when:
     final var consumer = supplier.getConsumer(config);
@@ -272,7 +272,7 @@ class ResponsiveKafkaClientSupplierTest {
   @Test
   public void shouldCreateGlobalAndRestoreConsumerInResponsiveStorageMode() {
     // given:
-    supplier = supplier(CONFIGS, StorageBackend.MONGO_DB);
+    supplier = supplier(CONFIGS, StorageBackend.CASSANDRA);
 
     // when:
     supplier.getRestoreConsumer(new HashMap<>(RESTORE_CONSUMER_CONFIGS));

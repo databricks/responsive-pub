@@ -358,32 +358,6 @@ rules:
        desc: total records processed
        unit: '{records}'
 
- # MongoDB Client Metrics
- - bean: dev.responsive:type=mongodb-client,command=*
-   metricAttribute:
-       command: param(command)
-   mapping:
-       commands-succeeded-count:
-         metric: mongodb.client.commands.succeeded.count
-         type: gauge
-         desc: count of commands that succeeded
-         unit: '{commands}'
-       commands-succeeded-cumulative-latency:
-         metric: mongodb.client.commands.succeeded.cumulative.latency
-         type: gauge
-         desc: cumulative commands succeeded latency
-         unit: '{milliseconds}'
-       commands-failed-count:
-         metric: mongodb.client.commands.failed.count
-         type: gauge
-         desc: count of commands that failed
-         unit: '{commands}'
-       commands-failed-cumulative-latency:
-         metric: mongodb.client.commands.succeeded.failed.latency
-         type: gauge
-         desc: cumulative commands failed latency
-         unit: '{milliseconds}'
-
   # Cassandra Client Metrics
  - bean: dev.responsive:type=cassandra-client
    mapping:

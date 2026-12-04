@@ -94,43 +94,6 @@ public class ResponsiveConfig extends AbstractConfig {
       + "runs in. When set to RUN, runs the Kafka Streams app. When set to MIGRATE, runs app"
       + " migration.";
 
-  // ------------------ MongoDB specific configurations -----------------------
-
-  public static final String MONGO_CONNECTION_STRING_CONFIG = "responsive.mongo.connection.string";
-  private static final String MONGO_CONNECTION_STRING_DOC = "The full connection string for a MongoDB compatible server.";
-
-  public static final String MONGO_ADDITIONAL_CONNECTION_STRING_PARAMS_CONFIG = "responsive.mongo.additional.connection.string.params";
-  private static final String MONGO_ADDITIONAL_CONNECTION_STRING_PARAMS_DOC = "Additional MongoDB config options to be appended to the "
-      + "connection string. ";
-
-  public static final String MONGO_COLLECTION_SHARDING_ENABLED_CONFIG = "responsive.mongo.collection.sharding.enabled";
-  private static final boolean MONGO_COLLECTION_SHARDING_ENABLED_DEFAULT = false;
-  private static final String MONGO_COLLECTION_SHARDING_ENABLED_DOC = "Toggles use of sharded collections. Set "
-      + "this to true when running against a sharded mongo cluster, to shard a collection across multiple mongo "
-      + "replica sets.";
-
-  public static final String MONGO_COLLECTION_SHARDING_CHUNKS_CONFIG = "responsive.mongo.collection.sharding.chunks";
-  private static final int MONGO_COLLECTION_SHARDING_CHUNKS_DEFAULT = 4;
-  private static final String MONGO_COLLECTION_SHARDING_CHUNKS_DOC = "For sharded collections, sets the number of "
-      + "initial chunks to create the collection with.";
-
-  public static final String MONGO_WINDOWED_KEY_TIMESTAMP_FIRST_CONFIG = "responsive.mongo.windowed.key.timestamp.first";
-  private static final boolean MONGO_WINDOWED_KEY_TIMESTAMP_FIRST_DEFAULT = false;
-  private static final String MONGO_WINDOWED_KEY_TIMESTAMP_FIRST_DOC = "Whether to put the window start timestamp "
-      + "first in the composite windowed key format for MongoDB. This can be toggled true/false to get better "
-      + "performance depending on the density of unique keys per window, and should be experimented "
-      + "with for best results. However it is important to note that this cannot be changed for "
-      + "an active application. Messing with this can corrupt existing state!";
-
-  public static final String MONGO_TOMBSTONE_RETENTION_SEC_CONFIG = "responsive.mongo.tombstone.retention.seconds";
-  private static final long MONGO_TOMBSTONE_RETENTION_SEC_DEFAULT = Duration.ofHours(12).toSeconds();
-  private static final String MONGO_TOMBSTONE_RETENTION_SEC_DOC =
-      "The duration, in milliseconds, to retain deleted records in MongoDB after they are "
-          + "deleted or their TTL expires. This retention period ensures that zombie instances of "
-          + "Kafka Streams are fenced from overwriting deleted or expired records. Configure this "
-          + "based on your application's tolerance for potential write errors by zombie instances. "
-          + "Default: 12 hours (43,200s).";
-
   // ------------------ ScyllaDB specific configurations ----------------------
 
   public static final String CASSANDRA_USERNAME_CONFIG = "responsive.cassandra.username";
@@ -375,16 +338,6 @@ public class ResponsiveConfig extends AbstractConfig {
           STORAGE_BACKEND_TYPE_DOC
       )
 
-      // mongo connection configurations
-      .define(
-          MONGO_CONNECTION_STRING_CONFIG,
-          Type.PASSWORD,
-          null,
-          new NonEmptyPassword(MONGO_CONNECTION_STRING_CONFIG),
-          Importance.HIGH,
-          MONGO_CONNECTION_STRING_DOC
-      )
-
       // cassandra connection configurations
       .define(
           CASSANDRA_USERNAME_CONFIG,
@@ -502,18 +455,6 @@ public class ResponsiveConfig extends AbstractConfig {
           Importance.LOW,
           CASSANDRA_CHECK_INTERVAL_MS_DOC
       ).define(
-          MONGO_COLLECTION_SHARDING_ENABLED_CONFIG,
-          Type.BOOLEAN,
-          MONGO_COLLECTION_SHARDING_ENABLED_DEFAULT,
-          Importance.LOW,
-          MONGO_COLLECTION_SHARDING_ENABLED_DOC
-      ).define(
-          MONGO_COLLECTION_SHARDING_CHUNKS_CONFIG,
-          Type.INT,
-          MONGO_COLLECTION_SHARDING_CHUNKS_DEFAULT,
-          Importance.LOW,
-          MONGO_COLLECTION_SHARDING_CHUNKS_DOC
-      ).define(
           ASYNC_THREAD_POOL_SIZE_CONFIG,
           Type.INT,
           ASYNC_THREAD_POOL_SIZE_DEFAULT,
@@ -539,24 +480,6 @@ public class ResponsiveConfig extends AbstractConfig {
           ASYNC_FLUSH_INTERVAL_MS_DEFAULT,
           Importance.LOW,
           ASYNC_FLUSH_INTERVAL_MS_DOC
-      ).define(
-          MONGO_WINDOWED_KEY_TIMESTAMP_FIRST_CONFIG,
-          Type.BOOLEAN,
-          MONGO_WINDOWED_KEY_TIMESTAMP_FIRST_DEFAULT,
-          Importance.LOW,
-          MONGO_WINDOWED_KEY_TIMESTAMP_FIRST_DOC
-      ).define(
-          MONGO_ADDITIONAL_CONNECTION_STRING_PARAMS_CONFIG,
-          Type.STRING,
-          "",
-          Importance.LOW,
-          MONGO_ADDITIONAL_CONNECTION_STRING_PARAMS_DOC
-      ).define(
-          MONGO_TOMBSTONE_RETENTION_SEC_CONFIG,
-          Type.LONG,
-          MONGO_TOMBSTONE_RETENTION_SEC_DEFAULT,
-          Importance.LOW,
-          MONGO_TOMBSTONE_RETENTION_SEC_DOC
       ).define(
           WINDOW_BLOOM_FILTER_COUNT_CONFIG,
           Type.INT,

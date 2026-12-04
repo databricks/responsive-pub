@@ -168,7 +168,6 @@ public class ResponsiveTopologyTestDriver extends TopologyTestDriverAccessor {
       final TTDCassandraClient client
   ) {
     final SessionClients sessionClients = new SessionClients(
-        Optional.empty(),
         Optional.of(client),
         StorageBackend.CASSANDRA,
         client.mockAdmin()

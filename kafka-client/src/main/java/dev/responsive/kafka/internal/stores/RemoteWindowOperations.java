@@ -28,7 +28,6 @@ import dev.responsive.kafka.internal.db.RemoteTableSpecFactory;
 import dev.responsive.kafka.internal.db.RemoteWindowTable;
 import dev.responsive.kafka.internal.db.WindowFlushManager;
 import dev.responsive.kafka.internal.db.WindowedKeySpec;
-import dev.responsive.kafka.internal.db.mongo.ResponsiveMongoClient;
 import dev.responsive.kafka.internal.db.partitioning.WindowSegmentPartitioner;
 import dev.responsive.kafka.internal.metrics.ResponsiveRestoreListener;
 import dev.responsive.kafka.internal.utils.Iterators;
@@ -102,9 +101,6 @@ public class RemoteWindowOperations implements WindowOperations {
     switch (sessionClients.storageBackend()) {
       case CASSANDRA:
         table = createCassandra(params, sessionClients, partitioner, responsiveConfig);
-        break;
-      case MONGO_DB:
-        table = createMongo(params, sessionClients, partitioner, responsiveConfig);
         break;
       case NONE:
         log.error("Must configure a storage backend type using the config {}",
@@ -188,24 +184,6 @@ public class RemoteWindowOperations implements WindowOperations {
     switch (params.schemaType()) {
       case WINDOW:
         return client.windowedFactory().create(spec, partitioner);
-      case STREAM:
-        throw new UnsupportedOperationException("Not yet implemented");
-      default:
-        throw new IllegalArgumentException(params.schemaType().name());
-    }
-  }
-
-  private static RemoteWindowTable<?> createMongo(
-      final ResponsiveWindowParams params,
-      final SessionClients clients,
-      final WindowSegmentPartitioner partitioner,
-      final ResponsiveConfig config
-  ) throws InterruptedException, TimeoutException {
-    final ResponsiveMongoClient client = clients.mongoClient();
-
-    switch (params.schemaType()) {
-      case WINDOW:
-        return client.windowedTable(params.name().tableName(), partitioner, config);
       case STREAM:
         throw new UnsupportedOperationException("Not yet implemented");
       default:

@@ -13,9 +13,6 @@
 package dev.responsive.kafka.api;
 
 import static dev.responsive.kafka.api.config.ResponsiveConfig.METRICS_ENABLED_CONFIG;
-import static dev.responsive.kafka.api.config.ResponsiveConfig.MONGO_ADDITIONAL_CONNECTION_STRING_PARAMS_CONFIG;
-import static dev.responsive.kafka.api.config.ResponsiveConfig.MONGO_CONNECTION_STRING_CONFIG;
-import static dev.responsive.kafka.api.config.ResponsiveConfig.MONGO_WINDOWED_KEY_TIMESTAMP_FIRST_CONFIG;
 import static dev.responsive.kafka.api.config.ResponsiveConfig.TASK_ASSIGNOR_CLASS_OVERRIDE;
 import static dev.responsive.kafka.internal.config.ResponsiveStreamsConfig.validateNoStorageStreamsConfig;
 import static dev.responsive.kafka.internal.license.LicenseUtils.loadLicense;
@@ -38,8 +35,6 @@ import dev.responsive.kafka.internal.config.InternalSessionConfigs;
 import dev.responsive.kafka.internal.config.ResponsiveStreamsConfig;
 import dev.responsive.kafka.internal.db.CassandraClientFactory;
 import dev.responsive.kafka.internal.db.DefaultCassandraClientFactory;
-import dev.responsive.kafka.internal.db.mongo.CollectionCreationOptions;
-import dev.responsive.kafka.internal.db.mongo.ResponsiveMongoClient;
 import dev.responsive.kafka.internal.metrics.ClientVersionMetadata;
 import dev.responsive.kafka.internal.metrics.ResponsiveMetrics;
 import dev.responsive.kafka.internal.metrics.ResponsiveRestoreListener;
@@ -49,7 +44,6 @@ import dev.responsive.kafka.internal.metrics.exporter.NoopMetricsExporterService
 import dev.responsive.kafka.internal.metrics.exporter.otel.OtelMetricsService;
 import dev.responsive.kafka.internal.stores.ResponsiveStoreRegistry;
 import dev.responsive.kafka.internal.utils.SessionClients;
-import dev.responsive.kafka.internal.utils.SessionUtil;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -465,30 +459,7 @@ public class ResponsiveKafkaStreams extends KafkaStreams {
 
           final var cqlSession = cassandraFactory.createCqlSession(responsiveConfig, metrics);
           sessionClients = new SessionClients(
-              Optional.empty(),
               Optional.of(cassandraFactory.createClient(cqlSession, responsiveConfig)),
-              storageBackend,
-              admin
-          );
-          break;
-        case MONGO_DB:
-          LOG.info("Using MongoDB responsive store");
-          final var connectionString = responsiveConfig.getPassword(MONGO_CONNECTION_STRING_CONFIG);
-          final var mongoClient = SessionUtil.connect(
-              connectionString.value(),
-              responsiveConfig.getString(MONGO_ADDITIONAL_CONNECTION_STRING_PARAMS_CONFIG),
-              metrics
-          );
-          final boolean timestampFirstOrder =
-              responsiveConfig.getBoolean(MONGO_WINDOWED_KEY_TIMESTAMP_FIRST_CONFIG);
-
-          sessionClients = new SessionClients(
-              Optional.of(new ResponsiveMongoClient(
-                  mongoClient,
-                  timestampFirstOrder,
-                  CollectionCreationOptions.fromConfig(responsiveConfig)
-              )),
-              Optional.empty(),
               storageBackend,
               admin
           );
@@ -497,7 +468,6 @@ public class ResponsiveKafkaStreams extends KafkaStreams {
           LOG.info("Using in-memory responsive store");
           sessionClients = new SessionClients(
               Optional.empty(),
-              Optional.empty(),
               storageBackend,
               admin
           );
@@ -505,7 +475,6 @@ public class ResponsiveKafkaStreams extends KafkaStreams {
         case NONE:
           LOG.info("Using non-responsive store");
           sessionClients = new SessionClients(
-              Optional.empty(),
               Optional.empty(),
               storageBackend,
               admin

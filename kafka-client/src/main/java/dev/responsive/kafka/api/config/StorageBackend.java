@@ -16,7 +16,6 @@ import java.util.Arrays;
 
 public enum StorageBackend {
   CASSANDRA,
-  MONGO_DB,
   IN_MEMORY,
   NONE;
 

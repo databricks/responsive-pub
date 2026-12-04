@@ -320,7 +320,8 @@ public final class ResponsiveStores {
   }
 
   /**
-   * See for example {@link Stores#inMemorySessionStore(String, Duration)}
+   * See for example {@link Stores#inMemorySessionStore(String, Duration)}.
+   * No supported remote backend currently provides session stores; initialization fails.
    *
    * @param params the {@link ResponsiveSessionParams} for this store
    * @return a supplier for a session store with the given options
@@ -335,7 +336,8 @@ public final class ResponsiveStores {
   /**
    * Create a {@link StoreBuilder} that can be used to build a Responsive
    * {@link SessionStore} and connect it via the Processor API. If using the DSL, use
-   * {@link #sessionMaterialized} instead.
+   * {@link #sessionMaterialized} instead. No supported remote backend currently provides
+   * session stores; initialization fails.
    * <p>
    *
    * @param storeSupplier a session store supplier
@@ -361,7 +363,8 @@ public final class ResponsiveStores {
   /**
    * Create a {@link Materialized} that can be used to build a Responsive {@link SessionStore}
    * and materialized in the DSL for most operators. If using the low-level Processor API,
-   * use {@link #sessionStoreBuilder}
+   * use {@link #sessionStoreBuilder}. No supported remote backend currently provides
+   * session stores; initialization fails.
    *
    * @param params the store parameters
    * @return a Materialized configuration that can be used to build a key value store with the

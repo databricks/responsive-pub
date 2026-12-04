@@ -32,7 +32,6 @@ dependencies {
     implementation(libs.slf4j.log4j2)
     implementation(libs.bundles.scylla)
     implementation(libs.jackson)
-    implementation(libs.mongodb.driver.core)
 
     testImplementation(testlibs.bundles.base)
     testImplementation(testlibs.bundles.testcontainers)

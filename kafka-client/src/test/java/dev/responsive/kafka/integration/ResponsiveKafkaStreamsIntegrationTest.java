@@ -16,20 +16,18 @@ import static dev.responsive.kafka.testutils.IntegrationTestUtils.pipeTimestampe
 import static dev.responsive.kafka.testutils.IntegrationTestUtils.startAppAndAwaitRunning;
 import static org.apache.kafka.streams.StreamsConfig.STATESTORE_CACHE_MAX_BYTES_CONFIG;
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.hasItem;
-import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.is;
 
 import dev.responsive.kafka.api.ResponsiveKafkaStreams;
+import dev.responsive.kafka.api.config.ResponsiveConfig;
 import dev.responsive.kafka.api.config.StorageBackend;
-import dev.responsive.kafka.internal.db.mongo.OrderPreservingBase64Encoder;
-import dev.responsive.kafka.internal.utils.SessionUtil;
+import dev.responsive.kafka.internal.config.ConfigUtils;
+import dev.responsive.kafka.internal.db.DefaultCassandraClientFactory;
 import dev.responsive.kafka.testutils.IntegrationTestUtils;
 import dev.responsive.kafka.testutils.KeyValueTimestamp;
 import dev.responsive.kafka.testutils.ResponsiveConfigParam;
 import dev.responsive.kafka.testutils.ResponsiveExtension;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -42,22 +40,23 @@ import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.producer.KafkaProducer;
-import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.streams.StoreQueryParameters;
 import org.apache.kafka.streams.StreamsBuilder;
 import org.apache.kafka.streams.kstream.KStream;
 import org.apache.kafka.streams.kstream.Named;
+import org.apache.kafka.streams.state.QueryableStoreTypes;
+import org.apache.kafka.streams.state.ReadOnlyKeyValueStore;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.extension.RegisterExtension;
-import org.testcontainers.containers.MongoDBContainer;
 
 public class ResponsiveKafkaStreamsIntegrationTest {
 
   public static final String COUNT_TABLE_NAME = "count";
   @RegisterExtension
-  static ResponsiveExtension EXTENSION = new ResponsiveExtension(StorageBackend.MONGO_DB);
+  static ResponsiveExtension EXTENSION = new ResponsiveExtension(StorageBackend.CASSANDRA);
 
   private static final String INPUT_TOPIC = "input";
   private static final String OUTPUT_TOPIC = "output";
@@ -65,18 +64,15 @@ public class ResponsiveKafkaStreamsIntegrationTest {
   private final Map<String, Object> responsiveProps = new HashMap<>();
 
   private String name;
-  private MongoDBContainer mongo;
 
   @BeforeEach
   public void before(
       final TestInfo info,
       final Admin admin,
-      final MongoDBContainer mongo,
       @ResponsiveConfigParam final Map<String, Object> responsiveProps
   ) throws InterruptedException, ExecutionException {
     // add displayName to name to account for parameterized tests
     name = info.getTestMethod().orElseThrow().getName() + "-" + new Random().nextInt();
-    this.mongo = mongo;
 
     this.responsiveProps.putAll(responsiveProps);
 
@@ -139,30 +135,22 @@ public class ResponsiveKafkaStreamsIntegrationTest {
           outputLatch.await(maxWait, TimeUnit.MILLISECONDS),
           Matchers.equalTo(true)
       );
+
+      final ReadOnlyKeyValueStore<String, Long> store =
+          kafkaStreams.store(StoreQueryParameters.fromNameAndType(
+              "KSTREAM-AGGREGATE-STATE-STORE-0000000001", QueryableStoreTypes.keyValueStore()));
+      assertThat(store.get("key"), is(3L));
+      assertThat(store.get("STOP"), is(1L));
+
+      final ResponsiveConfig config = ResponsiveConfig.responsiveConfig(properties);
+      try (final var session = new DefaultCassandraClientFactory().createCqlSession(config, null)) {
+        final var table = session.getMetadata()
+            .getKeyspace(ConfigUtils.cassandraKeyspace(config))
+            .flatMap(keyspace -> keyspace.getTable("kstream_aggregate_state_store_0000000001"));
+        assertThat(table.isPresent(), is(true));
+      }
     }
 
-    // Then:
-    try (
-        final var mongoClient = SessionUtil.connect(mongo.getConnectionString(), "", null);
-        final var deserializer = new StringDeserializer();
-    ) {
-      final List<String> dbs = new ArrayList<>();
-      mongoClient.listDatabaseNames().into(dbs);
-      assertThat(dbs, hasItem("kstream_aggregate_state_store_0000000001"));
-
-      final var db = mongoClient.getDatabase("kstream_aggregate_state_store_0000000001");
-      final var collection = db.getCollection("kv_data");
-      final long numDocs = collection.countDocuments();
-      assertThat(numDocs, is(2L));
-
-      final List<String> keys = new ArrayList<>();
-      collection.find()
-          .map(doc -> doc.get("_id", String.class))
-          .map(idStr -> new OrderPreservingBase64Encoder().decode(idStr))
-          .map(id -> deserializer.deserialize("", id))
-          .into(keys);
-      assertThat(keys, hasItems("key", "STOP"));
-    }
   }
 
 }

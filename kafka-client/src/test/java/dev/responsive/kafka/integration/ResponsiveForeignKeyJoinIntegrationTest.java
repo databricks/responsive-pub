@@ -78,7 +78,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.extension.RegisterExtension;
-import org.testcontainers.containers.MongoDBContainer;
 
 public class ResponsiveForeignKeyJoinIntegrationTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -86,7 +85,7 @@ public class ResponsiveForeignKeyJoinIntegrationTest {
   private static final int MAX_POLL_MS = 5000;
 
   @RegisterExtension
-  static ResponsiveExtension EXTENSION = new ResponsiveExtension(StorageBackend.MONGO_DB);
+  static ResponsiveExtension EXTENSION = new ResponsiveExtension(StorageBackend.CASSANDRA);
 
   private static final String INVENTORY_TOPIC = "inventory";
   private static final String MERCHANT_TOPIC = "merchant";
@@ -96,20 +95,17 @@ public class ResponsiveForeignKeyJoinIntegrationTest {
   private final Map<String, Object> responsiveProps = new HashMap<>();
 
   private String name;
-  private MongoDBContainer mongo;
 
   @BeforeEach
   public void before(
       final TestInfo info,
       final Admin admin,
-      final MongoDBContainer mongo,
       @ResponsiveConfigParam final Map<String, Object> responsiveProps
   ) throws InterruptedException, ExecutionException {
     // add displayName to name to account for parameterized tests
     final var caps = info.getTestMethod().orElseThrow().getName()
         .replaceAll("[a-z]", "");
     name = caps + "-" + new Random().nextInt();
-    this.mongo = mongo;
     this.admin = admin;
 
     this.responsiveProps.putAll(responsiveProps);

@@ -106,7 +106,6 @@ import org.slf4j.LoggerFactory;
 public class AsyncProcessorIntegrationTest {
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
-  // TODO: consider running a mix of mongo and cassandra for the async tests
   @RegisterExtension
   static ResponsiveExtension EXTENSION = new ResponsiveExtension(StorageBackend.CASSANDRA);
 

@@ -76,9 +76,5 @@ public final class ResponsiveStoreRegistration {
 
   public interface StoreCallbacks {
     void notifyCommit(long committedOffset);
-
-    default byte[] checkpoint() {
-      throw new UnsupportedOperationException("checkpoints not supported for store type");
-    }
   }
 }

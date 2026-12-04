@@ -49,7 +49,6 @@ dependencyResolutionManagement {
             version("protobuf-java", "3.25.5")
             version("slf4j", "1.7.5")
             version("log4j2", "2.20.0")
-            version("mongoDB", "4.10.2")
             version("fabric8", "6.13.4")
 
             library("jackson", "com.fasterxml.jackson.datatype", "jackson-datatype-jdk8").versionRef("jackson")
@@ -63,8 +62,6 @@ dependencyResolutionManagement {
             library("scylla-mapper-runtime", "com.scylladb", "java-driver-mapper-runtime").versionRef("scylla")
             bundle("scylla", listOf("scylla-driver-core", "scylla-query-builder", "scylla-mapper-runtime"))
 
-            library("mongodb-driver-core", "org.mongodb", "mongodb-driver-core").versionRef("mongoDB")
-            library("mongodb-driver-sync", "org.mongodb", "mongodb-driver-sync").versionRef("mongoDB")
 
             library("javaoperatorsdk", "io.javaoperatorsdk", "operator-framework").versionRef("javaoperatorsdk")
 
@@ -131,7 +128,6 @@ dependencyResolutionManagement {
             library("testcontainers-junit", "org.testcontainers", "junit-jupiter").versionRef("testcontainers")
             library("testcontainers-cassandra", "org.testcontainers", "cassandra").versionRef("testcontainers")
             library("testcontainers-kafka", "org.testcontainers", "kafka").versionRef("testcontainers")
-            library("testcontainers-mongodb", "org.testcontainers", "mongodb").versionRef("testcontainers")
             library("testcontainers-k3", "org.testcontainers", "k3s").versionRef("testcontainers")
             bundle("testcontainers",
                     listOf(
@@ -139,7 +135,6 @@ dependencyResolutionManagement {
                             "testcontainers-junit",
                             "testcontainers-cassandra",
                             "testcontainers-kafka",
-                            "testcontainers-mongodb",
                             "testcontainers-k3",
                     ))
 

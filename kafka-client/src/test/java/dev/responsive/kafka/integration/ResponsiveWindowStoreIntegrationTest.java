@@ -64,7 +64,7 @@ public class ResponsiveWindowStoreIntegrationTest {
   private static final String STOP = "STOP";
 
   @RegisterExtension
-  static ResponsiveExtension EXTENSION = new ResponsiveExtension(StorageBackend.MONGO_DB);
+  static ResponsiveExtension EXTENSION = new ResponsiveExtension(StorageBackend.CASSANDRA);
 
   private static final String INPUT_TOPIC = "input";
   private static final String OTHER_TOPIC = "other";
@@ -343,10 +343,10 @@ public class ResponsiveWindowStoreIntegrationTest {
       ));
       pipeTimestampedRecords(producer, inputTopic(), List.of(
           new KeyValueTimestamp<>("A", "L:a", 0L),
-          new KeyValueTimestamp<>("A", "L:a2", 0L),
-          new KeyValueTimestamp<>("A", "L:a3", 0L),
+          new KeyValueTimestamp<>("A", "L:a2", 1L),
+          new KeyValueTimestamp<>("A", "L:a3", 2L),
           new KeyValueTimestamp<>("B", "L:b", 300L), // should join with R:b
-          new KeyValueTimestamp<>("A", "no_match", 2_000L), // should not join, outside of window
+          new KeyValueTimestamp<>("A", "no_match", 4_000L), // should not join, outside of window
           new KeyValueTimestamp<>(STOP, STOP, 10_000L)
       ));
 
