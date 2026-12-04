@@ -40,7 +40,21 @@ public class WindowedKeySpec implements KeySpec<WindowedKey> {
     // concatenating the data key + windowStartTime + seqnum
     // the seqnum is just an arbitrary integer that unfortunately can't be avoided,
     // so we just need to make sure to stop reading 4 bytes from the end
-    final int dataKeySize = key.length - TIMESTAMP_SIZE - 4;
+    // a key shorter than the suffix cannot be decoded, and restore must not continue past it:
+    // skipping it could silently keep a stale value that a tombstone was meant to delete
+    if (key == null || key.length < TIMESTAMP_SIZE + Integer.BYTES) {
+      throw new IllegalStateException(String.format(
+          "Malformed windowed changelog key in %s-%d at offset %d: expected at least %d bytes, "
+              + "found %s",
+          record.topic(),
+          record.partition(),
+          record.offset(),
+          TIMESTAMP_SIZE + Integer.BYTES,
+          key == null ? "null" : key.length
+      ));
+    }
+
+    final int dataKeySize = key.length - TIMESTAMP_SIZE - Integer.BYTES;
     final byte[] dataKeyBytes = new byte[dataKeySize];
     System.arraycopy(key, 0, dataKeyBytes, 0, dataKeyBytes.length);
 
