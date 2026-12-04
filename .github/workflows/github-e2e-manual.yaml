@@ -6,11 +6,9 @@ on:
         description: 'The backend storage type to use'
         type: choice
         required: true
-        default: 'mongo'
+        default: 'scylla'
         options:
           - scylla
-          - mongo
-          - rs3
       test-type:
         description: 'Which test variant to run'
         type: choice
@@ -24,14 +22,20 @@ on:
         type: string
         required: false
         default: '0.5'
+
+permissions:
+  contents: read
+
 jobs:
   build:
-    permissions:
-      id-token: write # This is required for requesting the JWT
-      contents: write # This is required for actions/checkout (read) and publishing tags (write)
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/github-e2e.yaml
     with:
       backend: ${{ inputs.backend }}
       test-type: ${{ inputs.test-type }}
       test-duration: ${{ inputs.test-duration }}
-    secrets: inherit
+    secrets:
+      ANTITHESIS_DOCKER_CREDENTIAL: ${{ secrets.ANTITHESIS_DOCKER_CREDENTIAL }}
+      ANTITHESIS_USERNAME: ${{ secrets.ANTITHESIS_USERNAME }}
+      ANTITHESIS_PASSWORD: ${{ secrets.ANTITHESIS_PASSWORD }}
+      ANTITHESIS_GH_PAT: ${{ secrets.ANTITHESIS_GH_PAT }}

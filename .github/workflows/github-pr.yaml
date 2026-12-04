@@ -4,15 +4,16 @@ on:
     branches:
       - main
       - 'patch/**'
+
+permissions:
+  contents: read
+
 jobs:
   build:
-    permissions:
-      id-token: write # This is required for requesting the JWT
-      contents: read  # This is required for actions/checkout
     runs-on: ubuntu-latest
     steps:
       - name: Free Disk Space (Ubuntu)
-        uses: jlumbroso/free-disk-space@main
+        uses: jlumbroso/free-disk-space@3f13feab2962a87273d379ebc36ea159527e6cc9 # v1.3.2
         with:
           tool-cache: false
           android: true
@@ -23,59 +24,26 @@ jobs:
           swap-storage: true
 
       - name: "Checkout"
-        uses: actions/checkout@v3
+        uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3.6.0
         with:
-          token: ${{ secrets.TOOLS_GHA_TOKEN }}
+          persist-credentials: false
           submodules: recursive
           fetch-depth: 0
 
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@d9c87d481d55275bb5441eef3fe0e46805f9ef70 # v3.5.0
+
+      - name: Test workflow safeguards
+        run: python3 -m unittest discover -s .github/tests
+
       - name: "Set up JDK 11"
-        uses: actions/setup-java@v3
+        uses: actions/setup-java@17f84c3641ba7b8f6deff6309fc4c864478f5d62 # v3.14.1
         with:
           java-version: '11'
           distribution: 'temurin'
 
-      - name: "Login to AWS & Public ECR"
-        uses: ./.github/actions/aws-and-ecr-login
-        with:
-          role-to-assume: arn:aws:iam::292505934682:role/github-responsivedev-org
-          role-session-name: github-publish-artifacts
-          aws-region: us-east-1
-          public: "true"
-
       - name: "Setup Gradle"
-        uses: gradle/gradle-build-action@v2.9.0
+        uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
 
       - name: "Build & Test"
         run: ./gradlew build buildDocker
-
-      - name: "Checkout sindri"
-        uses: actions/checkout@v3
-        with:
-          repository: responsivedev/sindri
-          path: sindri
-          ref: refs/heads/main
-          token: ${{ secrets.TOOLS_GHA_TOKEN }}
-
-      - name: "Login to AWS & ECR"
-        uses: ./.github/actions/aws-and-ecr-login
-        with:
-          role-to-assume: arn:aws:iam::292505934682:role/github-responsivedev-org
-          role-session-name: github-pr-builder
-          aws-region: us-west-2
-
-      - name: "Install Kind"
-        uses: helm/kind-action@v1.5.0
-        with:
-          install_only: true
-
-      - name: "Run Smoke Test"
-        run: |
-          sindri/scripts/update-versions -u -s responsiveOperator -e local -i responsive-operator:`./gradlew operator:cV | grep Project.version | sed 's/Project version: //'`
-          sindri/scripts/update-client-versions -s main -p false -i simple-example -t `./gradlew kafka-client:cV  | grep "Project version" | sed 's/Project version: //'`
-          sindri/scripts/run-smoke-test -l -w system-tests-pub-pr-${PR_NUMBER} -s main
-        env:
-            PR_NUMBER: ${{ github.event.number }}
-            DD_SERVICE: "https://us5.datadoghq.com/"
-            DD_API_KEY: ${{ secrets.DD_API_KEY }}
-            PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}

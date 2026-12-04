@@ -1,0 +1,46 @@
+##
+# Grants or revokes push access for a single git working copy. The token is
+# written to the repository's local git config only for the steps between an
+# "enable" call and the matching "disable" call, so that build and test steps
+# never run with push credentials on disk.
+##
+name: "Git Push Credentials"
+description: "Enable or disable token-based push access for a checked-out repository"
+inputs:
+  token:
+    required: false
+    default: ""
+    description: "the token used to push (only required when mode is enable)"
+  mode:
+    required: true
+    description: "enable or disable"
+  path:
+    required: false
+    default: "."
+    description: "the repository checkout to configure"
+runs:
+  using: composite
+  steps:
+    - name: "Configure git credentials"
+      shell: bash
+      env:
+        GIT_PUSH_TOKEN: ${{ inputs.token }}
+        MODE: ${{ inputs.mode }}
+        REPO_PATH: ${{ inputs.path }}
+      run: |
+        key="http.https://github.com/.extraheader"
+        case "$MODE" in
+          enable)
+            [ -n "$GIT_PUSH_TOKEN" ] || { echo "token is required" >&2; exit 1; }
+            header=$(printf 'x-access-token:%s' "$GIT_PUSH_TOKEN" | base64 -w0)
+            echo "::add-mask::$header"
+            git -C "$REPO_PATH" config --local --replace-all "$key" "AUTHORIZATION: basic $header"
+            ;;
+          disable)
+            git -C "$REPO_PATH" config --local --unset-all "$key" || true
+            ;;
+          *)
+            echo "invalid mode" >&2
+            exit 1
+            ;;
+        esac

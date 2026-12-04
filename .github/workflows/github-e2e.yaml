@@ -6,26 +6,46 @@ on:
         description: 'The backend storage type to use'
         type: string
         required: true
-        default: 'mongo'
       test-type:
         description: 'Which test variant to run'
         type: string
         required: true
-        default: 'regression'
       test-duration:
         description: 'The duration that the antithesis test runs'
         type: string
         required: false
         default: '0.5'
+    secrets:
+      ANTITHESIS_DOCKER_CREDENTIAL:
+        required: false
+      ANTITHESIS_USERNAME:
+        required: false
+      ANTITHESIS_PASSWORD:
+        required: false
+      ANTITHESIS_GH_PAT:
+        required: false
+
+permissions:
+  contents: read
+
 jobs:
   build:
-    permissions:
-      id-token: write # This is required for requesting the JWT
-      contents: write # This is required for actions/checkout (read) and publishing tags (write)
+    if: github.ref == 'refs/heads/main'
+    environment: release
     runs-on: ubuntu-latest
     steps:
+      - name: Validate inputs
+        env:
+          BACKEND: ${{ inputs.backend }}
+          TEST_TYPE: ${{ inputs.test-type }}
+          TEST_DURATION: ${{ inputs.test-duration }}
+        run: |
+          [[ "$BACKEND" == scylla ]] || exit 1
+          [[ "$TEST_TYPE" == async || "$TEST_TYPE" == regression ]] || exit 1
+          [[ "$TEST_DURATION" =~ ^[0-9]+([.][0-9]+)?$ ]] || exit 1
+
       - name: Free Disk Space (Ubuntu)
-        uses: jlumbroso/free-disk-space@main
+        uses: jlumbroso/free-disk-space@3f13feab2962a87273d379ebc36ea159527e6cc9 # v1.3.2
         with:
           tool-cache: false
           android: true
@@ -35,66 +55,66 @@ jobs:
           docker-images: true
           swap-storage: true
 
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          registry: https://us-central1-docker.pkg.dev
-          username: _json_key
-          password: ${{ secrets.ANTITHESIS_DOCKER_CREDENTIAL }}
-
       - name: "Checkout"
-        uses: actions/checkout@v3
+        uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3.6.0
         with:
-          token: ${{ secrets.TOOLS_GHA_TOKEN }}
+          persist-credentials: false
           submodules: recursive
           fetch-depth: 0
 
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@d9c87d481d55275bb5441eef3fe0e46805f9ef70 # v3.5.0
+
+      - name: "Set up JDK 11"
+        uses: actions/setup-java@17f84c3641ba7b8f6deff6309fc4c864478f5d62 # v3.14.1
+        with:
+          java-version: '11'
+          distribution: 'temurin'
+
       - name: "Gradle Build kafka-client"
-        uses: gradle/gradle-build-action@v2.9.0
+        uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
         with:
           arguments: kafka-client:build -xtest
 
       - name: "Gradle Build"
-        uses: gradle/gradle-build-action@v2.9.0
+        uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
         with:
           arguments: kafka-client-examples:e2e-test:build kafka-client-examples:e2e-test:buildDocker
 
       - name: "Set Kafka Client Version"
         run: |
-          echo "KAFKA_CLIENT_VERSION=$(./gradlew kafka-client:cV  | grep "Project version" | sed 's/Project version: //')-$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+          echo "KAFKA_CLIENT_VERSION=$(./gradlew kafka-client:cV | grep 'Project version' | sed 's/Project version: //')-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
         id: kafka_client_version
 
-      - name: "Tag Docker"
+      - name: Login to Docker registry
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          registry: https://us-central1-docker.pkg.dev
+          username: _json_key
+          password: ${{ secrets.ANTITHESIS_DOCKER_CREDENTIAL }}
+
+      - name: "Tag and Push Docker"
         env:
           KAFKA_CLIENT_VERSION: ${{ steps.kafka_client_version.outputs.KAFKA_CLIENT_VERSION }}
         run: |
-          docker tag e2e-test:$KAFKA_CLIENT_VERSION us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test:$KAFKA_CLIENT_VERSION
+          docker tag "e2e-test:$KAFKA_CLIENT_VERSION" "us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test:$KAFKA_CLIENT_VERSION"
+          docker push "us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test:$KAFKA_CLIENT_VERSION"
 
-      - name: "Push Docker"
-        env:
-          KAFKA_CLIENT_VERSION: ${{ steps.kafka_client_version.outputs.KAFKA_CLIENT_VERSION }}
-        run: |
-          docker push us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test:$KAFKA_CLIENT_VERSION
-
-      - name: "Build Test Config"
+      - name: "Build and Push Test Config"
         working-directory: ./kafka-client-examples/e2e-test/docker/antithesis
         env:
           KAFKA_CLIENT_VERSION: latest
           BACKEND: ${{ inputs.backend }}
+          TEST_TYPE: ${{ inputs.test-type }}
           CONFIG_IMG_VERSION: ${{ steps.kafka_client_version.outputs.KAFKA_CLIENT_VERSION }}
         run: |
-          cat ${{ inputs.test-type }}/config/docker-compose.yml.template | envsubst > ${{ inputs.test-type }}/config/docker-compose.yml
-          cp ${{ inputs.test-type }}/config/volumes/app-$BACKEND.properties ${{ inputs.test-type }}/config/volumes/app.properties
-          docker build . -f ${{ inputs.test-type }}/Dockerfile -t us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test-config-${{ inputs.test-type }}:$CONFIG_IMG_VERSION
-
-      - name: "Push Config"
-        env:
-          KAFKA_CLIENT_VERSION: ${{ steps.kafka_client_version.outputs.KAFKA_CLIENT_VERSION }}
-        run: |
-          docker push us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test-config-${{ inputs.test-type }}:$KAFKA_CLIENT_VERSION
+          envsubst < "$TEST_TYPE/config/docker-compose.yml.template" > "$TEST_TYPE/config/docker-compose.yml"
+          cp "$TEST_TYPE/config/volumes/app-$BACKEND.properties" "$TEST_TYPE/config/volumes/app.properties"
+          docker build . -f "$TEST_TYPE/Dockerfile" -t "us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test-config-$TEST_TYPE:$CONFIG_IMG_VERSION"
+          docker push "us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test-config-$TEST_TYPE:$CONFIG_IMG_VERSION"
 
       - name: "Run Antithesis Tests"
-        uses: antithesishq/antithesis-trigger-action@main
+        uses: antithesishq/antithesis-trigger-action@80a5e9be591d303bf3c83e3ecbdc00102ad9de90 # v0.12
         with:
           notebook_name: responsive
           tenant: responsive
@@ -102,19 +122,10 @@ jobs:
           password: ${{ secrets.ANTITHESIS_PASSWORD }}
           github_token: ${{ secrets.ANTITHESIS_GH_PAT }}
           config_image: us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test-config-${{ inputs.test-type }}:${{ steps.kafka_client_version.outputs.KAFKA_CLIENT_VERSION }}
-          images: us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test:${{ steps.kafka_client_version.outputs.KAFKA_CLIENT_VERSION }};docker.io/mongo:5.0;public.ecr.aws/j8q9y0n6/responsiveinc/rs3-antithesis:0.1.0-main.37.0;docker.io/minio/minio:RELEASE.2025-03-12T18-04-18Z
+          images: us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test:${{ steps.kafka_client_version.outputs.KAFKA_CLIENT_VERSION }}
           description: "responsive antithesis test run"
           email_recipients: "antithesis-responsive-aaaamurlsqy6e3hxnx6ksnec5y@antithesisgroup.slack.com"
           additional_parameters: |-
             custom.duration=${{ inputs.test-duration }}
             custom.database_type=${{ inputs.backend }}
             custom.test_type=${{ inputs.test-type }}
-
-      #  env:
-      #    KAFKA_CLIENT_VERSION: ${{ steps.kafka_client_version.outputs.KAFKA_CLIENT_VERSION }}
-      #    ANTITHESIS_USERNAME: ${{ secrets.ANTITHESIS_USERNAME }}
-      #    ANTITHESIS_PASSWORD: ${{ secrets.ANTITHESIS_PASSWORD }}
-      #    DURATION: 0.5
-      #    TEST_TYPE: async
-      #  run: |
-      #    curl -u "$ANTITHESIS_USERNAME:$ANTITHESIS_PASSWORD" -XPOST https://responsive.antithesis.com/api/v1/launch_experiment/responsive -d '{"params": {"antithesis.images":"us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test:'$KAFKA_CLIENT_VERSION'", "antithesis.config_image": "us-central1-docker.pkg.dev/molten-verve-216720/responsive-repository/e2e-test-config-async:'$KAFKA_CLIENT_VERSION'", "custom.duration": '$DURATION', "antithesis.report.recipients": "antithesis-responsive-aaaamurlsqy6e3hxnx6ksnec5y@antithesisgroup.slack.com", "

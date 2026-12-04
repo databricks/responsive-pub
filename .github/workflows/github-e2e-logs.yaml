@@ -2,8 +2,7 @@ name: Download Antithesis Logs
 on:
   workflow_dispatch:
     inputs:
-      # See here for details on finding these parameters:
-      # https://antithesis.com/docs/reports/triage/#copy-moment
+      # See https://antithesis.com/docs/reports/triage/#copy-moment
       session-id:
         description: 'The session ID of the test run'
         type: string
@@ -17,25 +16,34 @@ on:
         type: string
         required: true
 
+permissions:
+  contents: read
+
 jobs:
   callApi:
+    if: github.ref == 'refs/heads/main'
+    environment: release
     runs-on: ubuntu-latest
-
     steps:
-      # See here for the webhook documentation:
-      # https://antithesis.com/docs/webhook/get_logs_webhook/?sid=be099.0&sterm=logs
       - name: "Call Antithesis GetLogs Webhook"
         env:
           TENANT: responsive
           USERNAME: ${{ secrets.ANTITHESIS_USERNAME }}
           PASSWORD: ${{ secrets.ANTITHESIS_PASSWORD }}
+          SESSION_ID: ${{ inputs.session-id }}
+          INPUT_HASH: ${{ inputs.debug-input-hash }}
+          VTIME: ${{ inputs.debug-vtime }}
           EMAIL_RECIPIENT: "antithesis-responsive-aaaamurlsqy6e3hxnx6ksnec5y@antithesisgroup.slack.com"
         run: |
+          [[ "$SESSION_ID" =~ ^[a-zA-Z0-9._-]+$ ]] || exit 1
+          [[ "$INPUT_HASH" =~ ^-?[0-9]+$ ]] || exit 1
+          [[ "$VTIME" =~ ^[0-9]+([.][0-9]+)?$ ]] || exit 1
+          payload=$(jq -n --arg session "$SESSION_ID" --arg hash "$INPUT_HASH" \
+            --arg vtime "$VTIME" --arg recipients "$EMAIL_RECIPIENT" \
+            '{params: {"antithesis.debugging.session_id": $session,
+              "antithesis.debugging.input_hash": $hash,
+              "antithesis.debugging.vtime": $vtime,
+              "antithesis.report.recipients": $recipients}}')
           curl --fail -u "$USERNAME:$PASSWORD" \
-          -X POST "https://$TENANT.antithesis.com/api/v1/launch/get_logs" \
-          -d "{\"params\": { 
-            \"antithesis.debugging.session_id\":\"${{ inputs.session-id }}\",  
-            \"antithesis.debugging.input_hash\":\"${{ inputs.debug-input-hash }}\" , 
-            \"antithesis.debugging.vtime\":\"${{ inputs.debug-vtime }}\", 
-            \"antithesis.report.recipients\":\"$EMAIL_RECIPIENT\" 
-          }}"
+            -X POST "https://$TENANT.antithesis.com/api/v1/launch/get_logs" \
+            -d "$payload"

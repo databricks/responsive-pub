@@ -46,6 +46,9 @@ inputs:
   SIGNING_PASSWORD:
     required: false
     description: "the signing key password for publishing actions (found in the 'secrets' context)"
+  GIT_PUSH_TOKEN:
+    required: false
+    description: "token used only by the release step to push the release tag (found in the 'secrets' context)"
 runs:
   using: composite
   steps:
@@ -59,6 +62,7 @@ runs:
         OSSRH_PASSWORD: ${{ inputs.OSSRH_PASSWORD }}
         SIGNING_KEY: ${{ inputs.SIGNING_KEY }}
         SIGNING_PASSWORD: ${{ inputs.SIGNING_PASSWORD }}
+        GIT_PUSH_TOKEN: ${{ inputs.GIT_PUSH_TOKEN }}
 
     - name: "Gradle Build & Publish | kafka-client: responsive-test-utils"
       if: ${{ (inputs.module == 'kafka-client') && (inputs.action == 'gradle-build-and-publish') }}
@@ -70,3 +74,4 @@ runs:
         OSSRH_PASSWORD: ${{ inputs.OSSRH_PASSWORD }}
         SIGNING_KEY: ${{ inputs.SIGNING_KEY }}
         SIGNING_PASSWORD: ${{ inputs.SIGNING_PASSWORD }}
+        GIT_PUSH_TOKEN: ${{ inputs.GIT_PUSH_TOKEN }}
