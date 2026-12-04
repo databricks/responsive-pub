@@ -35,8 +35,11 @@ import java.util.List;
 import java.util.Map;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.BytesDeserializer;
 import org.apache.kafka.common.serialization.BytesSerializer;
 import org.apache.kafka.streams.KafkaClientSupplier;
@@ -102,8 +105,6 @@ class ResponsiveKafkaClientSupplierTest {
   private ResponsiveConsumer<byte[], byte[]> responsiveConsumer;
   @Mock
   private MetricPublishingCommitListener commitMetricListener;
-  @Mock
-  private OriginEventReporter oeReporter;
   @Captor
   private ArgumentCaptor<List<ResponsiveProducer.Listener>> producerListenerCaptor;
   @Captor
@@ -112,8 +113,6 @@ class ResponsiveKafkaClientSupplierTest {
   private ResponsiveKafkaClientSupplier supplier;
 
   private final ResponsiveStoreRegistry storeRegistry = new ResponsiveStoreRegistry();
-  private final OriginEventTracker originEventTracker =
-      new OriginEventTracker((tp, count) -> { }, false);
 
   @BeforeEach
   @SuppressWarnings("unchecked")
@@ -131,8 +130,6 @@ class ResponsiveKafkaClientSupplierTest {
     lenient().when(factories.createMetricsPublishingCommitListener(any(), any(), any()))
         .thenReturn(commitMetricListener);
     lenient().when(factories.createOffsetRecorder(anyBoolean(), any())).thenReturn(offsetRecorder);
-    lenient().when(factories.createOriginEventRecorder(any(), anyBoolean()))
-        .thenReturn(originEventTracker);
 
     supplier = supplier(CONFIGS, StorageBackend.MONGO_DB);
   }
@@ -236,14 +233,24 @@ class ResponsiveKafkaClientSupplierTest {
   }
 
   @Test
-  public void shouldAddOriginEventListeners() {
-    // when:
-    supplier.getConsumer(CONSUMER_CONFIGS);
+  public void shouldPreserveRecordHeadersWithoutAddingUsageMarkers() {
+    supplier.getProducer(PRODUCER_CONFIGS);
+    verify(factories).createResponsiveProducer(any(), any(), producerListenerCaptor.capture());
+    final var underlying = new MockProducer<byte[], byte[]>(
+        true, new ByteArraySerializer(), new ByteArraySerializer());
+    final var producer = new ResponsiveProducer<>(
+        "test", underlying, producerListenerCaptor.getValue());
+    final var unmarked = new ProducerRecord<byte[], byte[]>("output", new byte[] {1});
+    final var marked = new ProducerRecord<byte[], byte[]>("output", new byte[] {2});
+    marked.headers().add("_roe", new byte[] {42});
 
-    // then:
-    verify(factories).createResponsiveConsumer(
-        any(), any(), consumerListenerCaptor.capture());
-    assertThat(consumerListenerCaptor.getValue(), Matchers.hasItem(originEventTracker));
+    producer.send(unmarked);
+    producer.send(marked, (metadata, exception) -> { });
+
+    assertThat(underlying.history().get(0).headers().toArray().length, is(0));
+    assertThat(underlying.history().get(1).headers().toArray().length, is(1));
+    assertThat(underlying.history().get(1).headers().lastHeader("_roe").value(),
+        is(new byte[] {42}));
   }
 
   @Test
@@ -307,7 +314,6 @@ class ResponsiveKafkaClientSupplierTest {
         storeRegistry,
         metrics,
         storageBackend,
-        oeReporter,
         false
     );
   }

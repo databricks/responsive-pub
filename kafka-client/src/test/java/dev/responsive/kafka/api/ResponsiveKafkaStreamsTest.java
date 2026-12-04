@@ -251,6 +251,19 @@ class ResponsiveKafkaStreamsTest {
   }
 
   @Test
+  public void shouldAcceptUsageBasedLicense() {
+    // given:
+    properties.put(RESPONSIVE_LICENSE_CONFIG, LicenseUtils.getUsageLicense());
+    properties.put(STORAGE_BACKEND_TYPE_CONFIG, StorageBackend.NONE.name());
+    final StreamsBuilder builder = new StreamsBuilder();
+    builder.stream("foo").to("bar");
+
+    // when/then (no throw):
+    final var ks = new ResponsiveKafkaStreams(builder.build(), properties, supplier);
+    ks.close();
+  }
+
+  @Test
   public void shouldThrowOnLicenseWithInvalidSignature() {
     // given:
     properties.put(

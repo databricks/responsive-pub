@@ -62,7 +62,6 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
   private final ResponsiveStoreRegistry storeRegistry;
   private final Factories factories;
   private final ResponsiveMetrics metrics;
-  private final OriginEventReporter oeReporter;
   private final EndOffsetsPoller endOffsetsPoller;
   private final String applicationId;
   private final boolean eos;
@@ -75,7 +74,6 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
       final StreamsConfig configs,
       final ResponsiveStoreRegistry storeRegistry,
       final ResponsiveMetrics metrics,
-      final OriginEventReporter oeReporter,
       final StorageBackend storageBackend
   ) {
     this(
@@ -86,7 +84,6 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
         storeRegistry,
         metrics,
         storageBackend,
-        oeReporter,
         responsiveConfig.getBoolean(ResponsiveConfig.RESTORE_OFFSET_REPAIR_ENABLED_CONFIG)
     );
   }
@@ -98,7 +95,6 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
       final ResponsiveStoreRegistry storeRegistry,
       final ResponsiveMetrics metrics,
       final StorageBackend storageBackend,
-      final OriginEventReporter oeReporter,
       final boolean repairRestoreOffsetOutOfRange
   ) {
     this.factories = factories;
@@ -106,7 +102,6 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
     this.storeRegistry = storeRegistry;
     this.metrics = metrics;
     this.storageBackend = storageBackend;
-    this.oeReporter = oeReporter;
     this.repairRestoreOffsetOutOfRange = repairRestoreOffsetOutOfRange;
 
     eos = eosEnabled(configs);
@@ -133,7 +128,6 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
         eos,
         threadId,
         metrics,
-        oeReporter,
         applicationId,
         config,
         endOffsetsPoller,
@@ -146,7 +140,6 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
         Collections.unmodifiableList(
             Arrays.asList(
                 tc.offsetRecorder.getProducerListener(),
-                tc.originEventTracker,
                 new CloseListener(threadId)
             )
         )
@@ -164,7 +157,6 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
         eos,
         threadId,
         metrics,
-        oeReporter,
         applicationId,
         config,
         endOffsetsPoller,
@@ -179,7 +171,6 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
             tc.committedOffsetMetricListener,
             tc.offsetRecorder.getConsumerListener(),
             tc.endOffsetsPollerListener,
-            tc.originEventTracker,
             new CloseListener(threadId)
         )
     );
@@ -248,7 +239,6 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
         final boolean eos,
         final String threadId,
         final ResponsiveMetrics metrics,
-        final OriginEventReporter oeReporter,
         final String consumerGroup,
         final Map<String, Object> configs,
         final EndOffsetsPoller endOffsetsPoller,
@@ -261,7 +251,6 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
         return tl.getVal();
       }
       final var offsetRecorder = factories.createOffsetRecorder(eos, threadId);
-      final var originEventRecorder = factories.createOriginEventRecorder(oeReporter, eos);
       final var tl = new ReferenceCounted<>(
           String.format("ListenersForThread(%s)", threadId),
           new ListenersForThread(
@@ -273,8 +262,7 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
                   offsetRecorder
               ),
               new StoreCommitListener(storeRegistry, offsetRecorder),
-              endOffsetsPoller.addForThread(threadId),
-              originEventRecorder
+              endOffsetsPoller.addForThread(threadId)
           )
       );
       threadListeners.put(threadId, tl);
@@ -305,22 +293,19 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
     final MetricPublishingCommitListener committedOffsetMetricListener;
     final StoreCommitListener storeCommitListener;
     final EndOffsetsPoller.Listener endOffsetsPollerListener;
-    final OriginEventTracker originEventTracker;
 
     public ListenersForThread(
         final String threadId,
         final OffsetRecorder offsetRecorder,
         final MetricPublishingCommitListener committedOffsetMetricListener,
         final StoreCommitListener storeCommitListener,
-        final EndOffsetsPoller.Listener endOffsetsPollerListener,
-        final OriginEventTracker originEventTracker
+        final EndOffsetsPoller.Listener endOffsetsPollerListener
     ) {
       this.threadId = threadId;
       this.offsetRecorder = offsetRecorder;
       this.committedOffsetMetricListener = committedOffsetMetricListener;
       this.storeCommitListener = storeCommitListener;
       this.endOffsetsPollerListener = endOffsetsPollerListener;
-      this.originEventTracker = originEventTracker;
     }
 
     @Override
@@ -432,13 +417,6 @@ public final class ResponsiveKafkaClientSupplier implements KafkaClientSupplier 
           getCommittedOffset,
           repairRestoreOffsetOutOfRange
       );
-    }
-
-    default OriginEventTracker createOriginEventRecorder(
-        final OriginEventReporter reporter,
-        final boolean eos
-    ) {
-      return new OriginEventTracker(reporter, eos);
     }
   }
 }

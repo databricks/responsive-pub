@@ -54,10 +54,12 @@ public class ResponsiveConfig extends AbstractConfig {
   private static final String RESPONSIVE_LICENSE_FILE_DOC
       = "A path to a file containing your license.";
 
+  /** @deprecated Usage reporting is no longer supported. */
+  @Deprecated
   public static final String RESPONSIVE_LICENSE_SERVER_CONFIG = "responsive.license.server";
   private static final String RESPONSIVE_LICENSE_SERVER_DEFAULT = "https://api.responsive.dev";
   private static final String RESPONSIVE_LICENSE_SERVER_DOC =
-      "A URI for your Responsive license server.";
+      "Deprecated and ignored; usage reporting is no longer supported.";
 
   /**
    * @deprecated use the responsive.storage.backend.type config with {@link StorageBackend#NONE}
@@ -324,10 +326,12 @@ public class ResponsiveConfig extends AbstractConfig {
       + "committed offset in the remote store is no longer possible. Note that in some situations this may cause data "
       + "loss, use this configuration with caution";
 
+  /** @deprecated Usage reporting is no longer supported. */
+  @Deprecated
   public static final String ORIGIN_EVENT_REPORT_INTERVAL_MS_CONFIG = "responsive.origin.event.report.interval.ms";
   private static final long ORIGIN_EVENT_REPORT_INTERVAL_MS_DEFAULT = 60_000L;
   private static final String ORIGIN_EVENT_REPORT_INTERVAL_MS_DOC =
-      "How often to report origin event usage information. This should generally not be changed in production environments";
+      "Deprecated and ignored; usage reporting is no longer supported.";
 
   // ------------------ StreamsConfig overrides ----------------------
 
