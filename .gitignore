@@ -237,3 +237,4 @@ kafka-client-examples/e2e-test/docker/antithesis/config/volumes/zookeeper*
 
 # jenv local version file
 .java-version
+__pycache__/

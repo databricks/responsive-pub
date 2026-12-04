@@ -137,11 +137,52 @@ allprojects {
         }
 
         signing {
-            val key = System.getenv("SIGNING_KEY") ?: return@signing
-            val password = System.getenv("SIGNING_PASSWORD") ?: return@signing
-            useInMemoryPgpKeys(key, password)
+            val key = System.getenv("SIGNING_KEY")
+            val password = System.getenv("SIGNING_PASSWORD")
+            if (!key.isNullOrBlank() && !password.isNullOrBlank()) {
+                useInMemoryPgpKeys(key, password)
+                sign(publishing.publications["mavenJava"])
+            }
+        }
+    }
+}
 
-            sign(publishing.publications["mavenJava"])
+val s3MavenBucket = "maven-repo.responsive.dev"
+
+// Returns true if any object already exists under the given S3 prefix. Fails (rather than
+// returning false) if the check itself cannot be completed, so that an unreachable bucket or a
+// missing AWS CLI never lets a release through.
+fun s3PrefixExists(bucket: String, prefix: String): Boolean {
+    val process = ProcessBuilder(
+        "aws", "s3api", "list-objects-v2",
+        "--bucket", bucket,
+        "--prefix", prefix,
+        "--max-items", "1",
+        "--query", "length(Contents || `[]`)",
+        "--output", "text"
+    ).redirectErrorStream(true).start()
+    val output = process.inputStream.bufferedReader().readText().trim()
+    if (process.waitFor() != 0) {
+        throw GradleException("Unable to check s3://$bucket/$prefix for an existing release: $output")
+    }
+    return output != "0"
+}
+
+// Publishing must never produce unsigned artifacts, and a released version must never be
+// overwritten. Both checks run immediately before the first byte is uploaded.
+tasks.withType<PublishToMavenRepository>().configureEach {
+    doFirst {
+        if (System.getenv("SIGNING_KEY").isNullOrBlank() ||
+            System.getenv("SIGNING_PASSWORD").isNullOrBlank()) {
+            throw GradleException(
+                "Refusing to publish unsigned artifacts: SIGNING_KEY and SIGNING_PASSWORD must be set")
+        }
+        if (repository.name == "s3" && !publication.version.endsWith("SNAPSHOT")) {
+            val prefix = "releases/${publication.groupId.replace('.', '/')}" +
+                "/${publication.artifactId}/${publication.version}/"
+            if (s3PrefixExists(s3MavenBucket, prefix)) {
+                throw GradleException("Refusing to overwrite released artifacts at s3://$s3MavenBucket/$prefix")
+            }
         }
     }
 }
