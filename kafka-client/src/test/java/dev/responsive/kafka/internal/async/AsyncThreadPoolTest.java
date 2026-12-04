@@ -15,6 +15,7 @@ package dev.responsive.kafka.internal.async;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -31,11 +32,15 @@ import dev.responsive.kafka.internal.metrics.ResponsiveMetrics;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.apache.kafka.streams.processor.TaskId;
@@ -182,11 +187,81 @@ class AsyncThreadPoolTest {
     );
   }
 
+  @Test
+  public void shouldTrackSiblingEventsWithIdenticalFieldsSeparately() throws Exception {
+    // given: two events fanned out of one input record, which share a key and record context
+    final var task1 = new TestTask();
+    final var task2 = new TestTask();
+    final var taskId = new TaskId(0, 0);
+    final var sibling1 = newEvent(task1, taskId);
+    final var sibling2 = newEvent(task2, taskId);
+
+    // when: both are in flight
+    schedule("processor", 0, finalizingQueue0, sibling1, sibling2);
+    assertThat(task1.startedLatch.await(10, TimeUnit.SECONDS), is(true));
+    assertThat(task2.startedLatch.await(10, TimeUnit.SECONDS), is(true));
+
+    // then: neither replaced the other in the bookkeeping, so removing the task would
+    // cancel both
+    assertThat(pool.getInFlight("processor", new TaskId(0, 0)).size(), is(2));
+
+    // and: both siblings are finalized once they finish
+    task1.waitLatch.countDown();
+    task2.waitLatch.countDown();
+    final Set<AsyncEvent> finalized = Collections.newSetFromMap(new IdentityHashMap<>());
+    finalized.add(finalizingQueue0.waitForNextFinalizableEvent(1, TimeUnit.MINUTES));
+    finalized.add(finalizingQueue0.waitForNextFinalizableEvent(1, TimeUnit.MINUTES));
+    assertThat(finalized.size(), is(2));
+  }
+
+  @Test
+  public void shouldReleaseQueuePermitWhenQueuedEventCancelledBeforeStart() throws Exception {
+    // given: a single-thread pool with a budget of two queued events, where the first event
+    // is running and blocked, so the second event sits in the executor queue unstarted
+    final var pool1 = new AsyncThreadPool("pool1", 1, 2, mock(ResponsiveMetrics.class));
+    pool1.maybeInitThreadPoolMetrics();
+    final var running = new TestTask();
+    try {
+      schedule(pool1, "running", 0, finalizingQueue0, newEvent(running, 0));
+      assertThat(running.startedLatch.await(10, TimeUnit.SECONDS), is(true));
+      final var queued = new TestTask();
+      schedule(pool1, "queued", 0, finalizingQueue0, newEvent(queued, 0));
+
+      // when: the queued event is cancelled before it ever starts
+      pool1.removeProcessor(AsyncProcessorId.of("queued", new TaskId(0, 0)));
+
+      // then: both permits are available again, so a leaked permit would be visible here
+      assertThat(pool1.availableQueuePermits(), is(2));
+    } finally {
+      running.waitLatch.countDown();
+      pool1.shutdown();
+    }
+  }
+
+  @Test
+  public void shouldReleaseQueuePermitWhenEventCannotBeSubmitted() {
+    // given: a pool whose executor no longer accepts work
+    final var pool1 = new AsyncThreadPool("pool1", 1, 2, mock(ResponsiveMetrics.class));
+    pool1.maybeInitThreadPoolMetrics();
+    pool1.shutdown();
+
+    // when:
+    assertThrows(
+        RejectedExecutionException.class,
+        () -> schedule(pool1, "processor", 0, finalizingQueue0, newEvent(new TestTask(), 0))
+    );
+
+    // then: the permit acquired for the event was returned
+    assertThat(pool1.availableQueuePermits(), is(2));
+  }
+
   private static final class TestTask implements Runnable {
+    private final CountDownLatch startedLatch = new CountDownLatch(1);
     private final CountDownLatch waitLatch = new CountDownLatch(1);
 
     @Override
     public void run() {
+      startedLatch.countDown();
       try {
         waitLatch.await();
       } catch (final InterruptedException e) {
@@ -201,7 +276,17 @@ class AsyncThreadPoolTest {
       final FinalizingQueue finalizingQueue,
       final AsyncEvent... events
   ) {
-    pool.scheduleForProcessing(
+    schedule(pool, processor, partition, finalizingQueue, events);
+  }
+
+  private void schedule(
+      final AsyncThreadPool targetPool,
+      final String processor,
+      final int partition,
+      final FinalizingQueue finalizingQueue,
+      final AsyncEvent... events
+  ) {
+    targetPool.scheduleForProcessing(
         processor,
         new TaskId(0, partition),
         Arrays.asList(events),
@@ -213,11 +298,15 @@ class AsyncThreadPoolTest {
   }
 
   private AsyncEvent newEvent(final TestTask task, final int partition) {
+    return newEvent(task, new TaskId(0, partition));
+  }
+
+  private AsyncEvent newEvent(final TestTask task, final TaskId taskId) {
     final var event = new AsyncEvent(
         "event",
         new Record<>("k", "v", 0L),
         "async-processor",
-        new TaskId(0, partition),
+        taskId,
         recordContext,
         0L,
         0L,

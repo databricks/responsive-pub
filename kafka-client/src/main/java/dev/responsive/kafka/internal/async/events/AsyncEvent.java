@@ -12,13 +12,10 @@
 
 package dev.responsive.kafka.internal.async.events;
 
-import static dev.responsive.kafka.internal.async.AsyncUtils.processorRecordContextHashCode;
-
 import dev.responsive.kafka.internal.async.AsyncProcessor;
 import dev.responsive.kafka.internal.async.contexts.AsyncThreadProcessorContext;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Queue;
 import org.apache.kafka.common.utils.LogContext;
@@ -369,41 +366,8 @@ public class AsyncEvent {
     return (KeyValue<K, V>) new KeyValue<>(inputRecordKey, inputRecordValue);
   }
 
-  @Override
-  public boolean equals(final Object o) {
-    if (this == o) {
-      return true;
-    }
-    if (o == null || getClass() != o.getClass()) {
-      return false;
-    }
-
-    final AsyncEvent that = (AsyncEvent) o;
-
-    if (taskId != that.taskId) {
-      return false;
-    }
-    if (systemTime != that.systemTime) {
-      return false;
-    }
-    if (streamTime != that.streamTime) {
-      return false;
-    }
-    if (!inputRecordKey.equals(that.inputRecordKey)) {
-      return false;
-    }
-    return Objects.equals(recordContext, that.recordContext);
-  }
-
-  @Override
-  public int hashCode() {
-    int result = Objects.hash(taskId, inputRecordKey);
-    result = 31 * result + (int) (systemTime ^ (systemTime >>> 32));
-    result = 31 * result + (int) (streamTime ^ (streamTime >>> 32));
-    result = 31 * result
-        + (recordContext != null ? processorRecordContextHashCode(recordContext, false) : 0);
-    return result;
-  }
+  // Events are tracked by identity: sibling events from one input record can share every
+  // field, and value equality would make them collapse into a single bookkeeping entry
 
   @Override
   public String toString() {

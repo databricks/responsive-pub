@@ -17,10 +17,14 @@ import static org.hamcrest.Matchers.is;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 
+import dev.responsive.kafka.internal.async.events.AsyncEvent;
 import dev.responsive.kafka.internal.async.queues.KeyOrderPreservingQueue;
 import dev.responsive.kafka.testutils.AsyncTestEvent;
+import java.util.List;
 import org.apache.kafka.streams.KeyValue;
-import org.junit.Test;
+import org.apache.kafka.streams.processor.TaskId;
+import org.apache.kafka.streams.processor.api.Record;
+import org.junit.jupiter.api.Test;
 
 public class KeyOrderPreservingQueueTest {
 
@@ -58,6 +62,99 @@ public class KeyOrderPreservingQueueTest {
 
     // Then:
     assertThat(queue.poll().inputRecord(), is(new KeyValue<>("A", "a2")));
+  }
+
+  @Test
+  public void shouldBlockSameKeyEventsWhoseByteArrayKeysHaveEqualContents() {
+    // Given: two distinct byte[] instances with the same contents name the same logical key
+    final var byteKeyQueue = new KeyOrderPreservingQueue<byte[]>(LOG_PREFIX, DEFAULT_QUEUE_SIZE);
+    byteKeyQueue.offer(newEventWithKey(new byte[]{1, 2}, "b1"));
+    byteKeyQueue.offer(newEventWithKey(new byte[]{1, 2}, "b2"));
+
+    // When: the first event is in flight and has not been finalized yet
+    final AsyncEvent first = byteKeyQueue.poll();
+
+    // Then: the second event with the same key must stay blocked until the key is unblocked
+    final KeyValue<byte[], String> firstRecord = first.inputRecord();
+    assertThat(firstRecord.value, is("b1"));
+    assertNull(byteKeyQueue.poll());
+
+    byteKeyQueue.unblockKey(new byte[]{1, 2});
+    final KeyValue<byte[], String> secondRecord = byteKeyQueue.poll().inputRecord();
+    assertThat(secondRecord.value, is("b2"));
+  }
+
+  @Test
+  public void shouldProcessEventsOneAtATimeWhenKeyTypeUsesIdentityEquality() {
+    // Given: instances of a key type without equals can't be matched to the other instances
+    // that name the same logical key, so they can't be allowed to run concurrently
+    assertEventsAreProcessedOneAtATime(new IdentityKey("k"), new IdentityKey("k"));
+  }
+
+  @Test
+  public void shouldProcessEventsOneAtATimeWhenKeyTypeOverridesEqualsButNotHashCode() {
+    // Given: equal keys of this type usually land in different hash buckets, so they would
+    // still never be matched
+    assertEventsAreProcessedOneAtATime(new EqualsOnlyKey("k"), new EqualsOnlyKey("k"));
+  }
+
+  private void assertEventsAreProcessedOneAtATime(final Object firstKey, final Object secondKey) {
+    final var objectKeyQueue = new KeyOrderPreservingQueue<Object>(LOG_PREFIX, DEFAULT_QUEUE_SIZE);
+    objectKeyQueue.offer(newEventWithKey(firstKey, "i1"));
+    objectKeyQueue.offer(newEventWithKey(secondKey, "i2"));
+
+    // When: the first event is in flight and has not been finalized yet
+    final KeyValue<Object, String> firstRecord = objectKeyQueue.poll().inputRecord();
+
+    // Then: the second event stays blocked until the first is finalized
+    assertThat(firstRecord.value, is("i1"));
+    assertNull(objectKeyQueue.poll());
+
+    objectKeyQueue.unblockKey(firstRecord.key);
+    final KeyValue<Object, String> secondRecord = objectKeyQueue.poll().inputRecord();
+    assertThat(secondRecord.value, is("i2"));
+  }
+
+  // deliberately breaks the equals/hashCode contract, which is what the test is about
+  @SuppressWarnings("overrides")
+  private static final class EqualsOnlyKey {
+    private final String name;
+
+    private EqualsOnlyKey(final String name) {
+      this.name = name;
+    }
+
+    @Override
+    public boolean equals(final Object other) {
+      return other instanceof EqualsOnlyKey && ((EqualsOnlyKey) other).name.equals(name);
+    }
+  }
+
+  private static final class IdentityKey {
+    private final String name;
+
+    private IdentityKey(final String name) {
+      this.name = name;
+    }
+
+    @Override
+    public String toString() {
+      return name;
+    }
+  }
+
+  private static AsyncEvent newEventWithKey(final Object key, final String value) {
+    return new AsyncEvent(
+        "key-test ",
+        new Record<>(key, value, 0L),
+        "async-processor",
+        new TaskId(0, 0),
+        null,
+        0L,
+        0L,
+        () -> { },
+        List.of()
+    );
   }
 
   @Test

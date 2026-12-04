@@ -34,6 +34,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -94,6 +95,11 @@ public class AsyncThreadPool {
         streamThreadName,
         processingQueue::size
     );
+  }
+
+  @VisibleForTesting
+  int availableQueuePermits() {
+    return queueSemaphore.availablePermits();
   }
 
   public boolean isEmpty(final String processorName, final TaskId taskId) {
@@ -188,22 +194,36 @@ public class AsyncThreadPool {
       } catch (final InterruptedException e) {
         throw new RuntimeException(e);
       }
-      final CompletableFuture<StreamsException> future = CompletableFuture.supplyAsync(
-          new AsyncEventTask<>(
-              event,
-              taskContext,
-              asyncProcessorContext,
-              queueSemaphore,
-              processorMetricsRecorder
-          ),
-          executor
-      );
+      final var queuePermit = new QueuePermit(queueSemaphore);
+      final CompletableFuture<StreamsException> future;
+      try {
+        future = CompletableFuture.supplyAsync(
+            new AsyncEventTask<>(
+                event,
+                taskContext,
+                asyncProcessorContext,
+                queuePermit,
+                processorMetricsRecorder
+            ),
+            executor
+        );
+      } catch (final RuntimeException e) {
+        // The event never made it into the executor, so nothing else will return its permit
+        queuePermit.release();
+        throw e;
+      }
       final var inFlightEvent = new InFlightEvent(future);
       inFlightForTask.put(event, inFlightEvent);
 
       future
           .whenComplete((r, t) -> {
             inFlightForTask.remove(event);
+            // An event cancelled before it started never reaches AsyncEventTask#get, so its
+            // permit is only returned here
+            if (queuePermit.release()) {
+              log.debug("Released queue permit for event cancelled before it started: {}",
+                        event);
+            }
           })
           .whenComplete((processingException, fatalException) -> {
 
@@ -276,19 +296,43 @@ public class AsyncThreadPool {
     }
   }
 
+  /**
+   * The permit an event holds in the queue semaphore. It is returned at most once, either when
+   * the event starts running or, if the event is cancelled first, when its future completes.
+   */
+  private static final class QueuePermit {
+    private final Semaphore semaphore;
+    private final AtomicBoolean released = new AtomicBoolean(false);
+
+    private QueuePermit(final Semaphore semaphore) {
+      this.semaphore = semaphore;
+    }
+
+    /**
+     * @return true iff this call returned the permit to the semaphore
+     */
+    private boolean release() {
+      if (released.compareAndSet(false, true)) {
+        semaphore.release();
+        return true;
+      }
+      return false;
+    }
+  }
+
   private static class AsyncEventTask<KOut, VOut> implements Supplier<StreamsException> {
 
     private final AsyncEvent event;
     private final AsyncThreadProcessorContext<KOut, VOut> asyncThreadContext;
     private final AsyncUserProcessorContext<KOut, VOut> wrappingContext;
-    private final Semaphore queueSemaphore;
+    private final QueuePermit queuePermit;
     private final AsyncProcessorMetricsRecorder metricsRecorder;
 
     private AsyncEventTask(
         final AsyncEvent event,
         final InternalProcessorContext<KOut, VOut> taskContext,
         final AsyncUserProcessorContext<KOut, VOut> userContext,
-        final Semaphore queueSemaphore,
+        final QueuePermit queuePermit,
         final AsyncProcessorMetricsRecorder metricsRecorder
     ) {
       this.event = event;
@@ -297,14 +341,14 @@ public class AsyncThreadPool {
           taskContext,
           event
       );
-      this.queueSemaphore = queueSemaphore;
+      this.queuePermit = queuePermit;
       this.metricsRecorder = metricsRecorder;
     }
 
     @Override
     public StreamsException get() {
       final long start = System.nanoTime();
-      queueSemaphore.release();
+      queuePermit.release();
       wrappingContext.setDelegateForAsyncThread(asyncThreadContext);
       event.transitionToProcessing();
 

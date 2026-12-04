@@ -14,25 +14,29 @@ package dev.responsive.kafka.internal.clients;
 
 import static dev.responsive.kafka.internal.utils.Utils.extractThreadNameFromProducerClientId;
 
+import dev.responsive.kafka.internal.async.AsyncThreadPoolRegistration;
 import dev.responsive.kafka.internal.async.AsyncThreadPoolRegistry;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.common.errors.ProducerFencedException;
 
 /**
- * Simple wrapper around the underlying ResponsiveProducer that handles async stuff under EOS.
+ * Simple wrapper around the underlying ResponsiveProducer that makes sure any pending async
+ * records get flushed through the topology before the records they produced are committed.
  * <p>
- * The async producer has two jobs: first, it registers and manages the lifecycle of the
- * async thread pool associated with this StreamThread. Second, it's used to make sure any
- * pending async records get flushed through the topology before committing a transaction with
- * those records.
+ * Streams flushes the producer while preparing every commit, under both ALOS and EOS, so this
+ * is the commit barrier for async processors that have no connected state store to hook a
+ * cache flush into.
  * <p>
- * If ALOS is used, the async producer will not be used at all and the above responsibilities
- * fall instead to the {@link AsyncStreamsConsumer}
+ * The producer does not own the StreamThread's async pool, which belongs to the
+ * {@link AsyncStreamsConsumer}. Streams creates the producer before the consumer and also
+ * creates a new producer when it resets one, so starting a pool here would replace the pool
+ * that processors are registered with. The flush instead looks up the registration for the
+ * StreamThread at flush time.
  */
 public class AsyncStreamsProducer<K, V> extends DelegatingProducer<K, V> {
 
   private final String streamThreadName;
-  private final Runnable flushAsyncProcessors;
+  private final AsyncThreadPoolRegistry asyncThreadPoolRegistry;
 
   public AsyncStreamsProducer(
       final Producer<K, V> delegate,
@@ -42,9 +46,7 @@ public class AsyncStreamsProducer<K, V> extends DelegatingProducer<K, V> {
     super(delegate);
     this.streamThreadName = extractThreadNameFromProducerClientId(clientId);
 
-    final var asyncThreadPoolRegistration = asyncThreadPoolRegistry
-        .startNewAsyncThreadPool(streamThreadName);
-    this.flushAsyncProcessors = asyncThreadPoolRegistration::flushAllAsyncEvents;
+    this.asyncThreadPoolRegistry = asyncThreadPoolRegistry;
   }
 
   @Override
@@ -57,7 +59,12 @@ public class AsyncStreamsProducer<K, V> extends DelegatingProducer<K, V> {
   
   @Override
   public void flush() {
-    flushAsyncProcessors.run();
+    // Resolve the pool at flush time, since it is only registered once the consumer exists
+    final AsyncThreadPoolRegistration asyncThreadPoolRegistration =
+        asyncThreadPoolRegistry.asyncThreadPoolForStreamThread(streamThreadName);
+    if (asyncThreadPoolRegistration != null) {
+      asyncThreadPoolRegistration.flushAllAsyncEvents();
+    }
     super.flush();
   }
 }

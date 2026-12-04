@@ -13,6 +13,7 @@
 package dev.responsive.kafka.internal.async.queues;
 
 import dev.responsive.kafka.internal.async.events.AsyncEvent;
+import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.Map;
@@ -35,13 +36,30 @@ import org.slf4j.Logger;
  */
 public class KeyOrderPreservingQueue<KIn> implements SchedulingQueue<KIn> {
 
+  private static final Object IDENTITY_EQUALITY_KEYS = new Object();
+
+  private static final ClassValue<Boolean> USES_IDENTITY_EQUALITY = new ClassValue<>() {
+    @Override
+    protected Boolean computeValue(final Class<?> keyType) {
+      try {
+        // a type that overrides only one of the two is not usable as a hash map key either
+        return keyType.getMethod("equals", Object.class).getDeclaringClass() == Object.class
+            || keyType.getMethod("hashCode").getDeclaringClass() == Object.class;
+      } catch (final NoSuchMethodException e) {
+        throw new IllegalStateException("Every class has equals and hashCode methods", e);
+      }
+    }
+  };
+
   private final Logger log;
 
-  private final Map<KIn, KeyEventQueue> blockedEvents = new HashMap<>();
+  // Keyed by the normalized key, see #normalizeKey
+  private final Map<Object, KeyEventQueue> blockedEvents = new HashMap<>();
   private final Queue<AsyncEvent> processableEvents = new LinkedList<>();
 
 
   private final int maxQueueSizePerKey;
+  private boolean warnedIdentityEqualityKey = false;
 
   public KeyOrderPreservingQueue(final String logPrefix, final int maxQueueSizePerKey) {
     this.log = new LogContext(logPrefix).logger(KeyOrderPreservingQueue.class);
@@ -81,7 +99,7 @@ public class KeyOrderPreservingQueue<KIn> implements SchedulingQueue<KIn> {
       // If there are blocked events waiting, promote one but don't unblock
       processableEvents.offer(nextProcessableEvent);
     } else {
-      blockedEvents.remove(key);
+      blockedEvents.remove(normalizeKey(key));
     }
   }
 
@@ -131,7 +149,40 @@ public class KeyOrderPreservingQueue<KIn> implements SchedulingQueue<KIn> {
   }
 
   private KeyEventQueue getOrCreateKeyQueue(final KIn key) {
-    return blockedEvents.computeIfAbsent(key, k -> new KeyEventQueue(log, maxQueueSizePerKey));
+    return blockedEvents.computeIfAbsent(
+        normalizeKey(key),
+        k -> new KeyEventQueue(log, maxQueueSizePerKey)
+    );
+  }
+
+  /**
+   * Keys are looked up with equals and hashCode, so keys that only have identity equality
+   * would never match another event with the same logical key and their ordering would not
+   * be preserved. Byte arrays are wrapped so that they compare by contents. Any other key
+   * type that does not override both equals and hashCode cannot be compared at all, so all of
+   * its keys are treated as one key and its events are processed one at a time, trading
+   * concurrency for the ordering guarantee.
+   * <p>
+   * As with any hash-based key, the contents of a byte array key must not be modified while
+   * events with that key are in the queue.
+   */
+  private Object normalizeKey(final Object key) {
+    if (key == null) {
+      return null;
+    } else if (key instanceof byte[]) {
+      return ByteBuffer.wrap((byte[]) key);
+    } else if (USES_IDENTITY_EQUALITY.get(key.getClass())) {
+      if (!warnedIdentityEqualityKey) {
+        warnedIdentityEqualityKey = true;
+        log.warn("Async key type {} does not override equals and hashCode, so all events with "
+                     + "keys of this type are processed one at a time to preserve their order. "
+                     + "Override both on the key type to process different keys concurrently",
+                 key.getClass().getName());
+      }
+      return IDENTITY_EQUALITY_KEYS;
+    } else {
+      return key;
+    }
   }
 
   /**

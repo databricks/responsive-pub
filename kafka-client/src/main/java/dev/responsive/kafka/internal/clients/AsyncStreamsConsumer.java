@@ -20,15 +20,11 @@ import java.time.Duration;
 import org.apache.kafka.clients.consumer.Consumer;
 
 /**
- * Simple wrapper around the underlying ResponsiveConsumer that handles async stuff under ALOS.
+ * Simple wrapper around the underlying ResponsiveConsumer that registers and manages the
+ * lifecycle of the async thread pool associated with this StreamThread, under both ALOS and EOS.
  * <p>
- * The async consumer has two jobs: first, it registers and manages the lifecycle of the
- * async thread pool associated with this StreamThread. Second, it's used to make sure any
- * pending async records get flushed through the topology before committing offsets for
- * those records.
- * <p>
- * If EOS is enabled, the async consumer will not be used at all and the above responsibilities
- * fall instead to the {@link AsyncStreamsProducer}
+ * The consumer does not flush async records before offsets are committed. That commit barrier
+ * is the {@link AsyncStreamsProducer#flush}, which Streams invokes while preparing each commit.
  */
 public class AsyncStreamsConsumer<K, V> extends DelegatingConsumer<K, V> {
 
