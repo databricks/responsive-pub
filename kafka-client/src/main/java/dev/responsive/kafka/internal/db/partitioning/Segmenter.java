@@ -14,8 +14,11 @@ package dev.responsive.kafka.internal.db.partitioning;
 
 import static java.util.Collections.emptyList;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 import org.slf4j.Logger;
@@ -222,6 +225,23 @@ public class Segmenter {
       final long oldStreamTime,
       final long newStreamTime
   ) {
+    return rolledSegments(tableName, kafkaPartition, oldStreamTime, newStreamTime, emptyList());
+  }
+
+  /**
+   * @param writtenTimestamps the window timestamps of the records in the batch being rolled.
+   *                          Once stream time is initialized, a batch can write into a segment
+   *                          that is already expired by the end of the batch, so those segments
+   *                          are created and expired as well. The first roll only creates the
+   *                          segments that are still retained.
+   */
+  public SegmentRoll rolledSegments(
+      final String tableName,
+      final int kafkaPartition,
+      final long oldStreamTime,
+      final long newStreamTime,
+      final Collection<Long> writtenTimestamps
+  ) {
     final long oldMaxActiveSegment = segmentId(oldStreamTime);
     final long newMaxActiveSegment = segmentId(newStreamTime);
 
@@ -246,14 +266,31 @@ public class Segmenter {
           segmentsToCreate
       );
     } else {
-      final LongStream segmentsToExpire = LongStream.range(
-          oldMinActiveSegment,
-          newMinActiveSegment
+      // Segments in [oldMin, oldMax] are the only ones that can exist before this roll, and the
+      // segments in (oldMax, newMin) only matter if this batch wrote into them. Enumerating every
+      // segment in those gaps would make the work scale with the size of a stream-time jump,
+      // which a single record with a far-future timestamp controls.
+      final long oldMaxPlusOne = oldMaxActiveSegment + 1;
+      final SortedSet<Long> batchOnlySegments = new TreeSet<>();
+      for (final long timestamp : writtenTimestamps) {
+        final long segmentId = segmentId(timestamp);
+        if (segmentId >= oldMaxPlusOne && segmentId < newMinActiveSegment) {
+          batchOnlySegments.add(segmentId);
+        }
+      }
+
+      final LongStream segmentsToExpire = LongStream.concat(
+          LongStream.range(oldMinActiveSegment, Long.min(newMinActiveSegment, oldMaxPlusOne)),
+          batchOnlySegments.stream().mapToLong(Long::longValue)
       ).map(segmentId -> segmentId * segmentIntervalMs);
 
-      final LongStream segmentsToCreate = LongStream.range(
-          oldMaxActiveSegment + 1, // inclusive: add 1 b/c the old max segment should already exist
-          newMaxActiveSegment + 1  // exclusive: add 1 to create segment for highest valid timestamp
+      // segments below newMin are already outside retention, so only the retained tail is created
+      final LongStream segmentsToCreate = LongStream.concat(
+          batchOnlySegments.stream().mapToLong(Long::longValue),
+          LongStream.rangeClosed(
+              Long.max(oldMaxPlusOne, newMinActiveSegment),
+              newMaxActiveSegment
+          )
       ).map(segmentId -> segmentId * segmentIntervalMs);
 
       if (newMinActiveSegment > oldMinActiveSegment) {

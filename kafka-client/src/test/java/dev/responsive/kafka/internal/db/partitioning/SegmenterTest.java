@@ -14,11 +14,16 @@ package dev.responsive.kafka.internal.db.partitioning;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsInRelativeOrder;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasSize;
 
 import dev.responsive.kafka.internal.utils.TableName;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 import org.junit.jupiter.api.Test;
 
@@ -127,6 +132,78 @@ public class SegmenterTest {
     assertThat(rolledSegments5, equalTo(new Segmenter.SegmentRoll(
         LongStream.of(0, 1_000), LongStream.of(10_000, 11_000, 12_000)
     )));
+  }
+
+  @Test
+  public void shouldBoundRolledSegmentsForLargeStreamTimeJump() {
+    // Given:
+    final var retentionPeriod = 10_000;
+    final var segmentIntervalMs = 1_000;
+    final var segmenter = new Segmenter(retentionPeriod, segmentIntervalMs);
+    final var tableName = "test1";
+    final var kafkaPartition = 1;
+
+    // When: a single record jumps stream-time by ~1e6 segments
+    final var rolled = segmenter.rolledSegments(tableName, kafkaPartition,
+        5_000, 1_000_000_000
+    );
+
+    // Then: only the live segments are expired and only the retained segments are created
+    assertThat(rolled, equalTo(new Segmenter.SegmentRoll(
+        LongStream.rangeClosed(0, 5).map(id -> id * segmentIntervalMs),
+        LongStream.rangeClosed(999_990, 1_000_000).map(id -> id * segmentIntervalMs)
+    )));
+  }
+
+  @Test
+  public void shouldRollSegmentsWrittenWithinBatchThatExpireBeforeBatchEnd() {
+    // Given:
+    final var retentionPeriod = 10_000;
+    final var segmentIntervalMs = 1_000;
+    final var segmenter = new Segmenter(retentionPeriod, segmentIntervalMs);
+    final var tableName = "test1";
+    final var kafkaPartition = 1;
+
+    // When: a record at 3_500 is written, then stream-time advances to 30_000 in the same batch
+    final var rolled = segmenter.rolledSegments(tableName, kafkaPartition,
+        0, 30_000, List.of(3_500L)
+    );
+
+    // Then: segment 3 is created and expired within the batch, like any other transient segment
+    assertThat(rolled, equalTo(new Segmenter.SegmentRoll(
+        LongStream.of(0, 3_000),
+        LongStream.concat(LongStream.of(3_000), LongStream.rangeClosed(20, 30)
+            .map(id -> id * segmentIntervalMs))
+    )));
+  }
+
+  @Test
+  public void shouldNeverLiveOrRecreateSegmentsOnceExpired() {
+    // Given: stream-time only moves forward, as it does in the persisted metadata
+    final var segmenter = new Segmenter(10_000, 1_000);
+    final long[] streamTimes = {0, 5_000, 12_000, 30_000, 1_000_000};
+    final Set<Long> expired = new HashSet<>();
+
+    for (int i = 1; i < streamTimes.length; i++) {
+      // When: a roll expires segments
+      expired.addAll(segmenter.rolledSegments("test1", 1, streamTimes[i - 1], streamTimes[i])
+          .segmentsToExpire());
+
+      // Then: no later stream-time has those segments live, and no later roll creates them
+      for (int j = i; j < streamTimes.length; j++) {
+        final Set<Long> live = segmenter.activeSegments(1, streamTimes[j]).stream()
+            .map(partition -> partition.segmentStartTimestamp)
+            .collect(Collectors.toSet());
+        assertThat(live.stream().filter(expired::contains).collect(Collectors.toList()),
+            empty());
+      }
+      for (int j = i + 1; j < streamTimes.length; j++) {
+        final var created = segmenter.rolledSegments(
+            "test1", 1, streamTimes[j - 1], streamTimes[j]).segmentsToCreate();
+        assertThat(created.stream().filter(expired::contains).collect(Collectors.toList()),
+            empty());
+      }
+    }
   }
 
   @Test

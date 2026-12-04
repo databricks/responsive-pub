@@ -14,6 +14,8 @@ package dev.responsive.kafka.internal.utils;
 
 import dev.responsive.kafka.internal.db.partitioning.Segmenter;
 import dev.responsive.kafka.internal.db.partitioning.Segmenter.SegmentRoll;
+import java.util.HashSet;
+import java.util.Set;
 import org.apache.kafka.common.utils.LogContext;
 import org.slf4j.Logger;
 
@@ -36,6 +38,7 @@ public class PendingFlushSegmentMetadata {
   private long persistedStreamTime;
   private long batchStreamTime;
   private SegmentRoll batchSegmentRoll;
+  private final Set<Long> batchWriteTimestamps = new HashSet<>();
 
   public PendingFlushSegmentMetadata(
       final String tableName,
@@ -69,6 +72,7 @@ public class PendingFlushSegmentMetadata {
                                           + "batch stream time");
     }
     batchStreamTime = Math.max(batchStreamTime, recordTimestamp);
+    batchWriteTimestamps.add(recordTimestamp);
   }
 
   public SegmentRoll prepareRoll(final Segmenter partitioner) {
@@ -85,7 +89,8 @@ public class PendingFlushSegmentMetadata {
         tableName,
         kafkaPartition,
         persistedStreamTime,
-        batchStreamTime
+        batchStreamTime,
+        batchWriteTimestamps
     );
 
     return batchSegmentRoll;
@@ -94,6 +99,7 @@ public class PendingFlushSegmentMetadata {
   public void finalizeRoll() {
     persistedStreamTime = batchStreamTime;
     batchSegmentRoll = null;
+    batchWriteTimestamps.clear();
   }
 
 }

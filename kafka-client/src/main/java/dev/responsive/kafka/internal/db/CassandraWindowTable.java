@@ -606,6 +606,11 @@ public class CassandraWindowTable implements RemoteWindowTable<BoundStatement> {
       final int kafkaPartition,
       final Segmenter.SegmentPartition segmentPartition
   ) {
+    // Not epoch-guarded on purpose: this runs only after the epoch-guarded metadata write has
+    // persisted a stream-time that expires the segment. Stream-time never decreases, and every
+    // owner reads it after fencing, so no later owner creates or writes this segment again.
+    // A crash between that metadata write and this delete leaves the expired segment behind. It
+    // is never read again, so this only costs storage.
     // TODO: use executeAsync
     final var expireSegmentResult = client.execute(
         expireSegment(segmentPartition)
