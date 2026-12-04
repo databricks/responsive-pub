@@ -12,7 +12,6 @@ on:
           - kafka-client-bootstrap
           - kafka-client-examples:simple-example
           - kafka-client-examples:e2e-test
-          - operator
           - responsive-test-utils
           - tools
       increment:
@@ -32,22 +31,12 @@ jobs:
   publish-and-increment:
     if: github.ref == 'refs/heads/main'
     environment: release
-    permissions:
-      id-token: write
-      contents: read
+    # Two concurrent releases would compute the same next version and race on the tag and version commit.
+    concurrency:
+      group: release
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
-      - name: Free Disk Space (Ubuntu)
-        uses: jlumbroso/free-disk-space@3f13feab2962a87273d379ebc36ea159527e6cc9 # v1.3.2
-        with:
-          tool-cache: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: true
-          swap-storage: true
-
       - name: "Checkout"
         uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3.6.0
         with:
@@ -58,26 +47,18 @@ jobs:
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@d9c87d481d55275bb5441eef3fe0e46805f9ef70 # v3.5.0
 
-      - name: "Set up JDK 11"
+      - name: "Set up JDKs"
         uses: actions/setup-java@17f84c3641ba7b8f6deff6309fc4c864478f5d62 # v3.14.1
         with:
-          java-version: '11'
+          java-version: |
+            17
+            11
           distribution: 'temurin'
 
-      # Install an older version of helm until https://github.com/helm/helm/issues/12463 is fixed
-      - name: "Set up helm"
-        uses: azure/setup-helm@5119fcb9089d432beecbf79bb2c7915207344b78 # v3.5
-        with:
-          version: 'v3.11.3'
-        id: install
-
-      - name: "Login to AWS & ECR"
-        id: login-ecr-public
-        uses: ./.github/actions/aws-and-ecr-login
-        with:
-          role-session-name: github-publish-artifacts
-          aws-region: us-east-1
-          public: "true"
+      - name: Configure Gradle toolchains
+        run: |
+          mkdir -p "$HOME/.gradle"
+          printf '%s\n' 'org.gradle.java.installations.fromEnv=JAVA_HOME_11_X64,JAVA_HOME_17_X64' >> "$HOME/.gradle/gradle.properties"
 
       - name: "Gradle: Build & Test, Release, Publish"
         uses: ./.github/actions/for-module-in-group
@@ -90,112 +71,13 @@ jobs:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
           GIT_PUSH_TOKEN: ${{ secrets.TOOLS_GHA_TOKEN }}
 
-      # We need this to emulate other architectures for multi-platform docker builds
-      - name: "Set up QEMU for Docker"
-        uses: docker/setup-qemu-action@2b82ce82d56a2a04d2637cd93a637ae1b359c0a7 # v2.2.0
-
-      # We use the build extensions to do multi-architecture docker builds
-      - name: "Set up Docker Buildx"
-        uses: docker/setup-buildx-action@885d1462b80bc1c1c7f0b00334ad271f09369c55 # v2.10.0
-
-      - name: "Publish Operator Images"
-        uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
-        if: ${{ inputs.module == 'operator' }}
-        with:
-          arguments: operator:pushCRD operator:pushDockerMultiArch operator:pushHelm -PdockerRegistry=${{ steps.login-ecr-public.outputs.public-registry }}/j8q9y0n6 -PhelmRegistry=${{ steps.login-ecr-public.outputs.public-registry }}/j8q9y0n6
-        env:
-          ECR_REGISTRY: ${{ steps.login-ecr-public.outputs.public-registry }}
-
-      - name: "Publish Example Images"
-        uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
-        if: ${{ inputs.module == 'kafka-client' }}
-        with:
-          arguments: kafka-client-examples:simple-example:pushDockerMultiArch -PdockerRegistry=${{ steps.login-ecr-public.outputs.public-registry }}/j8q9y0n6 -PhelmRegistry=${{ steps.login-ecr-public.outputs.public-registry }}/j8q9y0n6
-        env:
-          ECR_REGISTRY: ${{ steps.login-ecr-public.outputs.public-registry }}
-
-      - name: "Publish Kafka Client Bootstrap"
-        uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
-        if: ${{ inputs.module == 'kafka-client' }}
-        with:
-          arguments: kafka-client-bootstrap:pushDockerMultiArch -PdockerRegistry=${{ steps.login-ecr-public.outputs.public-registry }}/j8q9y0n6 -PhelmRegistry=${{ steps.login-ecr-public.outputs.public-registry }}/j8q9y0n6
-        env:
-          ECR_REGISTRY: ${{ steps.login-ecr-public.outputs.public-registry }}
-
-      - name: "Checkout sindri"
-        uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3.6.0
-        with:
-          repository: responsivedev/sindri
-          path: sindri
-          ref: refs/heads/main
-          persist-credentials: false
-          token: ${{ secrets.TOOLS_GHA_TOKEN }}
-
-      - name: "Install Kind"
-        uses: helm/kind-action@d8ccf8fb623ce1bb360ae2f45f323d9d5c5e9f00 # v1.5.0
-        with:
-            install_only: true
-
-      - name: 'Login to AWS & ECR'
-        uses: ./.github/actions/aws-and-ecr-login
-        with:
-          role-session-name: github-publish-artifacts
-          aws-region: us-west-2
-
-      - name: "Set Operator Version"
-        run: |
-          echo "OPERATOR_VERSION=$(./gradlew operator:cV | grep Project.version | sed 's/Project version: //')" >> $GITHUB_ENV
-
-      - name: "Set Kafka Client Version"
-        run: |
-          echo "KAFKA_CLIENTS_VERSION=$(./gradlew kafka-client:cV  | grep Project.version | sed 's/Project version: //')" >> $GITHUB_ENV
-
-      - name: "Run Smoke Test (Operator)"
-        working-directory: sindri
-        if: ${{ inputs.module == 'operator' }}
-        run: |
-          ./scripts/update-versions -s responsiveOperator -e local -i public.ecr.aws/j8q9y0n6/responsiveinc/responsive-operator:$OPERATOR_VERSION
-          ./scripts/run-smoke-test -s release -w system-tests-pub-release
-          git checkout -- .
-          ./scripts/update-versions -u -s responsiveOperator -e local -i public.ecr.aws/j8q9y0n6/responsiveinc/responsive-operator:$OPERATOR_VERSION
-        env:
-          DD_SERVICE: "https://us5.datadoghq.com/"
-          DD_API_KEY: ${{ secrets.DD_API_KEY }}
-          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
-
-      - name: "Run Smoke Test (Kafka Clients)"
-        working-directory: sindri
-        if: ${{ inputs.module == 'kafka-client' }}
-        run: |
-            ./scripts/update-client-versions -s release -p true -i public.ecr.aws/j8q9y0n6/responsiveinc/simple-example -t $KAFKA_CLIENTS_VERSION
-            ./scripts/run-smoke-test -s release -w system-tests-pub-release
-            git checkout -- .
-            ./scripts/update-client-versions -u -s release -p true -i public.ecr.aws/j8q9y0n6/responsiveinc/simple-example -t $KAFKA_CLIENTS_VERSION
-        env:
-          DD_SERVICE: "https://us5.datadoghq.com/"
-          DD_API_KEY: ${{ secrets.DD_API_KEY }}
-          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
-
-      - name: "Enable push access"
-        uses: ./.github/actions/git-push-credentials
-        with:
-          mode: enable
-          token: ${{ secrets.TOOLS_GHA_TOKEN }}
-
-      - name: "Enable push access to Sindri"
-        uses: ./.github/actions/git-push-credentials
-        with:
-          mode: enable
-          path: sindri
-          token: ${{ secrets.TOOLS_GHA_TOKEN }}
-
       - name: "Create Next Version Commit"
         env:
           MODULE: ${{ inputs.module }}
           INCREMENT: ${{ inputs.increment }}
         run: |
           case "$MODULE" in
-            controller-api|kafka-client|kafka-client-bootstrap|kafka-client-examples:simple-example|kafka-client-examples:e2e-test|operator|responsive-test-utils|tools) ;;
+            controller-api|kafka-client|kafka-client-bootstrap|kafka-client-examples:simple-example|kafka-client-examples:e2e-test|responsive-test-utils|tools) ;;
             *) exit 1 ;;
           esac
           case "$INCREMENT" in incrementMajor|incrementMinor|incrementPatch) ;; *) exit 1 ;; esac
@@ -204,30 +86,30 @@ jobs:
           ./gradlew ":$MODULE:markNextVersion" \
             "-Prelease.incrementer=$INCREMENT" \
             -Prelease.dryRun | grep "Creating" | git commit --allow-empty -F -
-          git push
 
-      - name: "Push next platform version to Sindri"
-        working-directory: sindri
-        run: |
-          git config --global user.name 'Responsive Tools'
-          git config --global user.email 'tools@responsive.dev'
-          git commit --allow-empty -am "update responsive-pub artifact versions"
-          git push
+      - name: "Enable push access"
+        uses: ./.github/actions/git-push-credentials
+        with:
+          mode: enable
+          token: ${{ secrets.TOOLS_GHA_TOKEN }}
+
+      - name: "Push Next Version Commit"
+        run: git push
 
       - name: "Increment Version"
-        uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
-        with:
-          arguments: :${{ inputs.module }}:markNextVersion -Prelease.incrementer=${{ inputs.increment }}
+        env:
+          MODULE: ${{ inputs.module }}
+          INCREMENT: ${{ inputs.increment }}
+        run: |
+          case "$MODULE" in
+            controller-api|kafka-client|kafka-client-bootstrap|kafka-client-examples:simple-example|kafka-client-examples:e2e-test|responsive-test-utils|tools) ;;
+            *) exit 1 ;;
+          esac
+          case "$INCREMENT" in incrementMajor|incrementMinor|incrementPatch) ;; *) exit 1 ;; esac
+          ./gradlew ":$MODULE:markNextVersion" "-Prelease.incrementer=$INCREMENT"
 
       - name: "Disable push access"
         if: always()
         uses: ./.github/actions/git-push-credentials
         with:
           mode: disable
-
-      - name: "Disable push access to Sindri"
-        if: always()
-        uses: ./.github/actions/git-push-credentials
-        with:
-          mode: disable
-          path: sindri

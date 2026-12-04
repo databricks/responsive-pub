@@ -1,31 +1,15 @@
-name: CI/CD Main
+name: CI Main
 on:
   push:
     branches:
-        - main
+      - main
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
-    environment: release
-    permissions:
-      id-token: write
-      contents: read
     runs-on: ubuntu-latest
     steps:
-      - name: Free Disk Space (Ubuntu)
-        uses: jlumbroso/free-disk-space@3f13feab2962a87273d379ebc36ea159527e6cc9 # v1.3.2
-        with:
-          tool-cache: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: true
-          swap-storage: true
-
       - name: "Checkout"
         uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3.6.0
         with:
@@ -36,101 +20,23 @@ jobs:
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@d9c87d481d55275bb5441eef3fe0e46805f9ef70 # v3.5.0
 
-      - name: "Set up JDK 11"
+      - name: Test workflow safeguards
+        run: python3 -m unittest discover -s .github/tests
+
+      - name: "Set up JDKs"
         uses: actions/setup-java@17f84c3641ba7b8f6deff6309fc4c864478f5d62 # v3.14.1
         with:
-          java-version: '11'
+          java-version: |
+            17
+            11
           distribution: 'temurin'
 
-      # Install an older version of helm until https://github.com/helm/helm/issues/12463 is fixed
-      - name: "Set up helm"
-        uses: azure/setup-helm@5119fcb9089d432beecbf79bb2c7915207344b78 # v3.5
-        with:
-          version: 'v3.11.3'
-        id: install
+      - name: Configure Gradle toolchains
+        run: |
+          mkdir -p "$HOME/.gradle"
+          printf '%s\n' 'org.gradle.java.installations.fromEnv=JAVA_HOME_11_X64,JAVA_HOME_17_X64' >> "$HOME/.gradle/gradle.properties"
 
-      - name: "Login to AWS & Public ECR"
-        uses: ./.github/actions/aws-and-ecr-login
-        id: login-ecr-public
-        with:
-          role-session-name: github-publish-artifacts
-          aws-region: us-east-1
-          public: "true"
-
-      - name: "Gradle Build"
+      - name: "Gradle Build & Test"
         uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
         with:
           arguments: build
-
-      - name: "Publish To S3"
-        uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
-        with:
-          arguments: publishMavenJavaPublicationToS3Repository # publish only to S3
-        env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-        if: github.ref == 'refs/heads/main'
-
-      # We need this to emulate other architectures for multi-platform docker builds
-      - name: "Set up QEMU for Docker"
-        uses: docker/setup-qemu-action@2b82ce82d56a2a04d2637cd93a637ae1b359c0a7 # v2.2.0
-
-      # We use the build extensions to do multi-architecture docker builds
-      - name: "Set up Docker Buildx"
-        uses: docker/setup-buildx-action@885d1462b80bc1c1c7f0b00334ad271f09369c55 # v2.10.0
-
-      - name: "Publish Images"
-        uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
-        with:
-          arguments: pushCRD pushDockerMultiArch pushHelm -PdockerRegistry=${{ steps.login-ecr-public.outputs.public-registry }}/j8q9y0n6 -PhelmRegistry=${{ steps.login-ecr-public.outputs.public-registry }}/j8q9y0n6
-        #if: github.ref == 'refs/heads/main'
-
-      - name: "Login to AWS & ECR"
-        uses: ./.github/actions/aws-and-ecr-login
-        with:
-          role-session-name: github-publish-artifacts
-          aws-region: us-west-2
-
-      - name: "Checkout sindri"
-        uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3.6.0
-        with:
-          repository: responsivedev/sindri
-          path: sindri
-          ref: refs/heads/main
-          persist-credentials: false
-          token: ${{ secrets.TOOLS_GHA_TOKEN }}
-
-      - name: "Install Kind"
-        uses: helm/kind-action@d8ccf8fb623ce1bb360ae2f45f323d9d5c5e9f00 # v1.5.0
-        with:
-            install_only: true
-
-      - name: "Run Smoke Test"
-        run: |
-          sindri/scripts/update-client-versions -s main -p true -i public.ecr.aws/j8q9y0n6/responsiveinc/simple-example -t `./gradlew kafka-client:cV  | grep "Project version" | sed 's/Project version: //'`
-          sindri/scripts/run-smoke-test -s main -w system-tests-pub
-        env:
-            DD_SERVICE: "https://us5.datadoghq.com/"
-            DD_API_KEY: ${{ secrets.DD_API_KEY }}
-            PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
-
-      - name: "Enable push access to Sindri"
-        uses: ./.github/actions/git-push-credentials
-        with:
-          mode: enable
-          path: sindri
-          token: ${{ secrets.TOOLS_GHA_TOKEN }}
-
-      - name: "Push next pub version to Sindri"
-        working-directory: sindri
-        run: |
-          git config --global user.name 'Responsive Tools'
-          git config --global user.email 'tools@responsive.dev'
-          (git commit -am "update responsive-pub artifact versions" && git push) || echo "git commit failed. likely due to empty commit"
-
-      - name: "Disable push access to Sindri"
-        if: always()
-        uses: ./.github/actions/git-push-credentials
-        with:
-          mode: disable
-          path: sindri

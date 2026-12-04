@@ -12,17 +12,6 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Free Disk Space (Ubuntu)
-        uses: jlumbroso/free-disk-space@3f13feab2962a87273d379ebc36ea159527e6cc9 # v1.3.2
-        with:
-          tool-cache: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: true
-          swap-storage: true
-
       - name: "Checkout"
         uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3.6.0
         with:
@@ -36,14 +25,20 @@ jobs:
       - name: Test workflow safeguards
         run: python3 -m unittest discover -s .github/tests
 
-      - name: "Set up JDK 11"
+      - name: "Set up JDKs"
         uses: actions/setup-java@17f84c3641ba7b8f6deff6309fc4c864478f5d62 # v3.14.1
         with:
-          java-version: '11'
+          java-version: |
+            17
+            11
           distribution: 'temurin'
 
-      - name: "Setup Gradle"
-        uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
+      - name: Configure Gradle toolchains
+        run: |
+          mkdir -p "$HOME/.gradle"
+          printf '%s\n' 'org.gradle.java.installations.fromEnv=JAVA_HOME_11_X64,JAVA_HOME_17_X64' >> "$HOME/.gradle/gradle.properties"
 
-      - name: "Build & Test"
-        run: ./gradlew build buildDocker
+      - name: "Gradle Build & Test"
+        uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
+        with:
+          arguments: build

@@ -45,12 +45,6 @@ dependencies {
 
 responsive_docker.dockerImage.set("responsive-operator:$version")
 
-tasks {
-    register("pushCRD", Exec::class) {
-        commandLine("aws", "s3", "cp", "$buildDir/classes/java/main/META-INF/fabric8/responsivepolicies.application.responsive.dev-v1.yml", "s3://crd.responsive.dev/responsive-operator/revisions/$version/crd.yml")
-    }
-}
-
 tasks.withType<JavaCompile> {
     options.compilerArgs.remove("-Werror")
 }

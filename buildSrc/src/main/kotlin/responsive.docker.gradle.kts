@@ -19,24 +19,11 @@ import org.gradle.kotlin.dsl.register
 
 interface DockerPluginExtension {
     val dockerImage: Property<String>
-    val dockerRepoBase: Property<String>
 }
 
 class DockerPlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val config = project.extensions.create<DockerPluginExtension>("responsive_docker")
-
-        var dockerRepoBase: String
-        if (!config.dockerRepoBase.isPresent()) {
-            if (project.hasProperty("dockerRegistry")) {
-                val dockerRegistry = project.property("dockerRegistry") as String
-                dockerRepoBase = dockerRegistry + "/responsiveinc/"
-            } else {
-                dockerRepoBase = "public.ecr.aws/j8q9y0n6/responsiveinc/"
-            }
-        } else {
-            dockerRepoBase = config.dockerRepoBase.get()
-        }
 
         project.tasks.getByName("build") {
             mustRunAfter("clean")
@@ -75,23 +62,6 @@ class DockerPlugin : Plugin<Project> {
         project.tasks.register("loadDockerKind", Exec::class) {
             dependsOn("buildDocker")
             commandLine("kind", "load", "docker-image", config.dockerImage.get())
-        }
-
-        project.tasks.register("pushDockerMultiArch", Exec::class) {
-            dependsOn("copyJars")
-            dependsOn("copyDockerDir")
-            workingDir(project.buildDir.getPath())
-            commandLine(
-                    "docker",
-                    "buildx",
-                    "build",
-                    "--platform",
-                    "linux/amd64,linux/arm64",
-                    "-t",
-                    dockerRepoBase + config.dockerImage.get(),
-                    "--push",
-                    "docker"
-            )
         }
     }
 }

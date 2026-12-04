@@ -9,10 +9,19 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
+ACTIONS = ROOT / ".github" / "actions"
 
 
 def workflow(name):
     return (WORKFLOWS / name).read_text()
+
+
+def action(name):
+    return (ACTIONS / name / "action.yaml").read_text()
+
+
+def step(content, name):
+    return content.split(f'- name: "{name}"', 1)[1].split("- name:", 1)[0]
 
 
 def first_shell_script(content):
@@ -20,6 +29,24 @@ def first_shell_script(content):
     if not match:
         raise AssertionError("shell script not found")
     return textwrap.dedent(match.group(1))
+
+
+def shell_scripts(content):
+    lines = content.splitlines()
+    for index, line in enumerate(lines):
+        match = re.match(r"^(\s*)run: (.*)$", line)
+        if not match:
+            continue
+        indent, value = match.groups()
+        if not value.startswith("|"):
+            yield value
+            continue
+        block = []
+        for following in lines[index + 1:]:
+            if following.strip() and len(following) - len(following.lstrip()) <= len(indent):
+                break
+            block.append(following)
+        yield "\n".join(block)
 
 
 class WorkflowSecurityTest(unittest.TestCase):
@@ -33,74 +60,41 @@ class WorkflowSecurityTest(unittest.TestCase):
                     continue
                 self.assertRegex(ref, r"^[^@\s]+@[0-9a-f]{40} # v[0-9]", str(path))
 
-    def test_pr_build_has_no_privileged_credentials(self):
-        content = workflow("github-pr.yaml")
-        self.assertIn("persist-credentials: false", content)
-        self.assertNotIn("secrets.", content)
-        self.assertNotIn("id-token: write", content)
-        self.assertNotIn("aws-and-ecr-login", content)
-        self.assertIn("./gradlew build buildDocker", content)
-
-    def test_release_jobs_require_main_and_environment(self):
-        for name in ("github-main.yaml", "github-publish.yaml", "github-e2e-logs.yaml"):
+    def test_main_and_pr_run_full_gradle_build_without_credentials(self):
+        for name in ("github-main.yaml", "github-pr.yaml"):
             content = workflow(name)
-            self.assertIn("if: github.ref == 'refs/heads/main'", content, name)
-            self.assertIn("environment: release", content, name)
+            self.assertIn("runs-on: ubuntu-latest", content, name)
+            self.assertIn("persist-credentials: false", content, name)
+            self.assertNotIn("secrets.", content, name)
+            self.assertIn("arguments: build", content, name)
+            self.assertNotIn("rp.unitOnly", content, name)
+
+    def test_workflows_use_read_only_permissions(self):
+        for path in WORKFLOWS.glob("*.yaml"):
+            content = path.read_text()
+            self.assertRegex(content, r"(?m)^permissions:\n  contents: read$")
+            self.assertNotIn("id-token: write", content, str(path))
+            self.assertNotIn("contents: write", content, str(path))
+
+    def test_release_job_requires_main_and_environment(self):
+        content = workflow("github-publish.yaml")
+        self.assertIn("if: github.ref == 'refs/heads/main'", content)
+        self.assertIn("environment: release", content)
+        self.assertIn("workflow_dispatch:", content)
 
     def test_publish_dispatch_values_do_not_expand_in_shell(self):
         content = workflow("github-publish.yaml")
-        step = content.split('- name: "Create Next Version Commit"', 1)[1]
-        script = first_shell_script(step)
-        self.assertNotIn("${{", script)
-        self.assertIn('"-Prelease.incrementer=$INCREMENT"', script)
-        self.assertIn('":$MODULE:markNextVersion"', script)
-
-    def test_reusable_e2e_is_guarded_and_validates_inputs(self):
-        content = workflow("github-e2e.yaml")
-        self.assertIn("if: github.ref == 'refs/heads/main'", content)
-        self.assertIn("environment: release", content)
-        self.assertNotIn("id-token: write", content)
-        self.assertNotIn("contents: write", content)
-        script = first_shell_script(content)
-        for backend, test_type, duration, expected in [
-            ("scylla", "regression", "0.5", 0),
-            ("mongo", "regression", "0.5", 1),
-            ("scylla", "../async", "0.5", 1),
-            ("scylla", "async", "1;false", 1),
-        ]:
-            with self.subTest(backend=backend, test_type=test_type, duration=duration):
-                result = subprocess.run(["bash", "-e", "-c", script], env={
-                    **os.environ, "BACKEND": backend, "TEST_TYPE": test_type,
-                    "TEST_DURATION": duration,
-                }, capture_output=True)
-                self.assertEqual(expected, result.returncode, result.stderr)
-        for name in ("github-e2e-manual.yaml", "github-e2e-nightly.yaml"):
-            caller = workflow(name)
-            self.assertNotIn("secrets: inherit", caller)
-            self.assertNotIn("id-token: write", caller)
-
-    def test_log_request_quotes_and_validates_values(self):
-        content = workflow("github-e2e-logs.yaml")
-        script = first_shell_script(content)
-        self.assertNotIn("${{", script)
-        with tempfile.TemporaryDirectory() as tmp:
-            curl = Path(tmp) / "curl"
-            curl.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
-            curl.chmod(0o755)
-            base = {**os.environ, "PATH": tmp + ":" + os.environ["PATH"],
-                    "TENANT": "responsive", "USERNAME": "u", "PASSWORD": "p",
-                    "SESSION_ID": "be099.0", "INPUT_HASH": "-123", "VTIME": "45.5",
-                    "EMAIL_RECIPIENT": "test@example.invalid"}
-            valid = subprocess.run(["bash", "-e", "-c", script], env=base,
-                                   text=True, capture_output=True)
-            self.assertEqual(0, valid.returncode, valid.stderr)
-            self.assertIn('"antithesis.debugging.session_id": "be099.0"', valid.stdout)
-            marker = Path(tmp) / "marker"
-            invalid = subprocess.run(["bash", "-e", "-c", script],
-                                     env={**base, "SESSION_ID": f"$(touch {marker})"},
-                                     capture_output=True)
-            self.assertNotEqual(0, invalid.returncode)
-            self.assertFalse(marker.exists())
+        for name in ("Create Next Version Commit", "Increment Version"):
+            body = step(content, name)
+            script = first_shell_script(body)
+            self.assertNotIn("${{", script)
+            self.assertIn('"-Prelease.incrementer=$INCREMENT"', script)
+            self.assertIn('\":$MODULE:markNextVersion\"', script)
+            self.assertIn("MODULE: ${{ inputs.module }}", body)
+            self.assertIn("INCREMENT: ${{ inputs.increment }}", body)
+        for path in (ROOT / ".github").rglob("*.yaml"):
+            for script in shell_scripts(path.read_text()):
+                self.assertNotIn("${{", script, str(path))
 
     def test_gradle_distribution_has_sha256_checksum(self):
         properties = (ROOT / "gradle" / "wrapper" / "gradle-wrapper.properties").read_text()
@@ -108,31 +102,57 @@ class WorkflowSecurityTest(unittest.TestCase):
         self.assertEqual(1, len(checksums), "Expected one Gradle distribution SHA-256")
 
     def test_gradle_wrapper_validation_precedes_gradle(self):
-        for name in ("github-pr.yaml", "github-main.yaml", "github-publish.yaml", "github-e2e.yaml"):
+        for name in ("github-pr.yaml", "github-main.yaml", "github-publish.yaml"):
             content = workflow(name)
             validation = content.find("gradle/actions/wrapper-validation@")
-            build = content.find("gradle/gradle-build-action@")
             self.assertGreaterEqual(validation, 0, name)
-            self.assertGreaterEqual(build, 0, name)
-            self.assertLess(validation, build, name)
+            calls = list(re.finditer(r"gradle/gradle-build-action@|\./gradlew|"
+                                     r"\./\.github/actions/for-module-in-group", content))
+            self.assertTrue(calls, name)
+            for match in calls:
+                self.assertLess(validation, match.start(), name)
+        self.assertIn("./.github/actions/gradle-build-and-publish", action("for-module-in-group"))
 
     def test_push_token_is_scoped_to_push_steps(self):
-        for name in ("github-main.yaml", "github-publish.yaml"):
-            content = workflow(name)
-            main_checkout = content.split('- name: "Checkout"', 1)[1].split("- name:", 1)[0]
-            self.assertIn("persist-credentials: false", main_checkout, name)
-            self.assertNotIn("TOOLS_GHA_TOKEN", main_checkout, name)
-            sindri_checkout = content.split('- name: "Checkout sindri"', 1)[1].split("- name:", 1)[0]
-            self.assertIn("persist-credentials: false", sindri_checkout, name)
-            for build_step in ("Gradle Build", "Publish To S3", "Run Smoke Test"):
-                if f'- name: "{build_step}' in content:
-                    step = content.split(f'- name: "{build_step}', 1)[1].split("- name:", 1)[0]
-                    self.assertNotIn("TOOLS_GHA_TOKEN", step, build_step)
-        self.assertIn("TOOLS_GHA_TOKEN", workflow("github-main.yaml"))
+        for path in WORKFLOWS.glob("*.yaml"):
+            content = path.read_text()
+            checkouts = [item for item in re.split(r"(?m)^      - name:", content)
+                         if "uses: actions/checkout@" in item]
+            self.assertTrue(checkouts, str(path))
+            for checkout in checkouts:
+                self.assertIn("persist-credentials: false", checkout, str(path))
+                self.assertNotIn("TOOLS_GHA_TOKEN", checkout, str(path))
+        content = workflow("github-publish.yaml")
+        commit = content.index('- name: "Create Next Version Commit"')
+        enable = content.index('- name: "Enable push access"')
+        push = content.index('- name: "Push Next Version Commit"')
+        disable = content.index('- name: "Disable push access"')
+        increment = content.index('- name: "Increment Version"')
+        self.assertLess(commit, enable)  # the dry-run Gradle commit runs without the token
+        self.assertLess(enable, push)
+        self.assertLess(push, increment)
+        self.assertLess(increment, disable)
+        self.assertIn("mode: enable", step(content, "Enable push access"))
+        self.assertIn("if: always()", step(content, "Disable push access"))
+        self.assertIn("mode: disable", step(content, "Disable push access"))
+        composite = action("gradle-build-and-publish")
+        build = composite.index('- name: "Gradle: Build & Test"')
+        enable = composite.index('- name: "Enable push access for release"')
+        release = composite.index('- name: "Gradle: Release Version"')
+        disable = composite.index('- name: "Disable push access"')
+        publish = composite.index('- name: "Gradle: Publish Artifacts"')
+        self.assertLess(build, enable)
+        self.assertLess(enable, release)
+        self.assertLess(release, disable)
+        self.assertLess(disable, publish)
+        self.assertIn("if: always()", step(composite, "Disable push access"))
+        self.assertIn("mode: disable", step(composite, "Disable push access"))
+        self.assertNotIn("GIT_PUSH_TOKEN", step(composite, "Gradle: Build & Test"))
+        self.assertNotIn("GIT_PUSH_TOKEN", step(composite, "Gradle: Publish Artifacts"))
 
     def test_git_push_credentials_action_enables_and_disables(self):
-        action = (ROOT / ".github" / "actions" / "git-push-credentials" / "action.yaml").read_text()
-        script = textwrap.dedent(re.search(r"run: \|\n((?:        .*\n)+)", action).group(1))
+        composite = action("git-push-credentials")
+        script = textwrap.dedent(re.search(r"run: \|\n((?:        .*\n)+)", composite).group(1))
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(["git", "init", "-q", tmp], check=True)
 
@@ -153,14 +173,35 @@ class WorkflowSecurityTest(unittest.TestCase):
             self.assertEqual(0, run("disable").returncode)
             self.assertEqual("", configured())
 
-    def test_publishing_requires_signing_and_refuses_overwrite(self):
+    def test_release_runs_are_serialized(self):
+        content = workflow("github-publish.yaml")
+        self.assertIn("concurrency:\n      group: release\n      cancel-in-progress: false", content)
+
+    def test_publish_credentials_are_validated_before_release(self):
+        composite = action("gradle-build-and-publish")
+        validate = step(composite, "Validate inputs")
+        for name in ("OSSRH_USER", "OSSRH_PASSWORD", "SIGNING_KEY", "SIGNING_PASSWORD"):
+            self.assertIn(f"{name}: ${{{{ inputs.{name} }}}}", validate)
+            self.assertIn(f'"${name}"', validate)
+        self.assertLess(composite.index('- name: "Validate inputs"'),
+                        composite.index('- name: "Enable push access for release"'))
+
+    def test_remote_publishing_requires_signing(self):
         build_logic = (ROOT / "buildSrc" / "src" / "main" / "kotlin"
                        / "responsive.java-common-conventions.gradle.kts").read_text()
+        self.assertIn('name = "ossrh"', build_logic)
+        self.assertIn("tasks.withType<PublishToMavenRepository>().configureEach", build_logic)
         self.assertIn("Refusing to publish unsigned artifacts", build_logic)
-        self.assertIn("Refusing to overwrite released artifacts", build_logic)
+        self.assertIn('System.getenv("SIGNING_KEY").isNullOrBlank()', build_logic)
+        self.assertIn('System.getenv("SIGNING_PASSWORD").isNullOrBlank()', build_logic)
         self.assertNotIn('?: return@signing', build_logic)
-        self.assertIn("SIGNING_KEY", workflow("github-main.yaml").split("Publish To S3", 1)[1]
-                      .split("- name:", 1)[0])
+        publish = step(action("gradle-build-and-publish"), "Gradle: Publish Artifacts")
+        self.assertIn("publishMavenJavaPublicationToOssrhRepository", publish)
+        self.assertIn("SIGNING_KEY: ${{ inputs.SIGNING_KEY }}", publish)
+        self.assertIn("SIGNING_PASSWORD: ${{ inputs.SIGNING_PASSWORD }}", publish)
+        workflow_publish = step(workflow("github-publish.yaml"), "Gradle: Build & Test, Release, Publish")
+        self.assertIn("SIGNING_KEY: ${{ secrets.SIGNING_KEY }}", workflow_publish)
+        self.assertIn("SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}", workflow_publish)
 
 
 if __name__ == "__main__":

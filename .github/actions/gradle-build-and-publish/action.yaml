@@ -38,14 +38,22 @@ runs:
       env:
         MODULE: ${{ inputs.module }}
         FORCE_VERSION: ${{ inputs.force_version }}
+        OSSRH_USER: ${{ inputs.OSSRH_USER }}
+        OSSRH_PASSWORD: ${{ inputs.OSSRH_PASSWORD }}
+        SIGNING_KEY: ${{ inputs.SIGNING_KEY }}
+        SIGNING_PASSWORD: ${{ inputs.SIGNING_PASSWORD }}
       run: |
         [[ "$MODULE" =~ ^[a-zA-Z0-9_:-]+$ ]] || { echo "invalid module" >&2; exit 1; }
         [[ "$FORCE_VERSION" =~ ^[a-zA-Z0-9_.:-]+$ ]] || { echo "invalid force_version" >&2; exit 1; }
+        # Fail before the release step pushes a tag that could not be published.
+        [[ -n "$OSSRH_USER" && -n "$OSSRH_PASSWORD" ]] || { echo "OSSRH credentials are required" >&2; exit 1; }
+        [[ -n "$SIGNING_KEY" && -n "$SIGNING_PASSWORD" ]] || { echo "signing credentials are required" >&2; exit 1; }
 
     - name: "Gradle: Build & Test"
-      uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
-      with:
-        arguments: :${{ inputs.module }}:build
+      shell: bash
+      env:
+        MODULE: ${{ inputs.module }}
+      run: ./gradlew ":$MODULE:build"
 
     - name: "Enable push access for release"
       uses: ./.github/actions/git-push-credentials
@@ -55,15 +63,18 @@ runs:
 
     - name: "Gradle: Release Version"
       if: ${{ inputs.force_version == 'None' }}
-      uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
-      with:
-        arguments: :${{ inputs.module }}:release
+      shell: bash
+      env:
+        MODULE: ${{ inputs.module }}
+      run: ./gradlew ":$MODULE:release"
 
     - name: "Gradle: Release Version (forced)"
       if: ${{ inputs.force_version != 'None' }}
-      uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
-      with:
-        arguments: :${{ inputs.module }}:release -Prelease.forceVersion=${{ inputs.force_version }}
+      shell: bash
+      env:
+        MODULE: ${{ inputs.module }}
+        FORCE_VERSION: ${{ inputs.force_version }}
+      run: ./gradlew ":$MODULE:release" "-Prelease.forceVersion=$FORCE_VERSION"
 
     - name: "Disable push access"
       if: always()
@@ -72,15 +83,15 @@ runs:
         mode: disable
 
     - name: "Gradle: Publish Artifacts"
-      uses: gradle/gradle-build-action@842c587ad8aa4c68eeba24c396e15af4c2e9f30a # v2.9.0
       if: ${{ inputs.module != 'operator' }}
-      with:
-        arguments: :${{ inputs.module }}:publish # publish to both S3 and Sonatype OSSRH
+      shell: bash
       env:
+        MODULE: ${{ inputs.module }}
         OSSRH_USER: ${{ inputs.OSSRH_USER }}
         OSSRH_PASSWORD: ${{ inputs.OSSRH_PASSWORD }}
         SIGNING_KEY: ${{ inputs.SIGNING_KEY }}
         SIGNING_PASSWORD: ${{ inputs.SIGNING_PASSWORD }}
+      run: ./gradlew ":$MODULE:publishMavenJavaPublicationToOssrhRepository"
 
     - name: "Print Release Version"
       id: print-release-version
