@@ -37,27 +37,45 @@ def first_shell_script(content):
     return textwrap.dedent(match.group(1))
 
 
+def check_yaml_constructs(content, path):
+    for line in content.splitlines():
+        if re.match(r"^\s*(?:-\s+)?(?:'[^']*'|\"(?:[^\"\\]|\\.)*\")\s*:", line):
+            raise AssertionError(f"Unsupported quoted YAML key in {path}: {line.strip()}")
+        if (re.match(r"^\s*-\s+[{\[]", line)
+                or re.match(r"^\s*(?:-\s+)?[\w-]+\s*:\s*[{\[]", line)
+                or re.search(r"[{,]\s*(?:run|uses|['\"](?:run|uses)['\"])\s*:", line)):
+            raise AssertionError(f"Unsupported flow collection in {path}: {line.strip()}")
+
+
 def shell_scripts(content, path=""):
+    check_yaml_constructs(content, path)
     lines = content.splitlines()
     for index, line in enumerate(lines):
-        match = re.match(r"^([ ]*)(- +)?run:[ \t]+(.*)$", line)
+        match = re.match(r"^([ ]*)(- +)?run[ \t]*:(?:[ \t]+(.*))?$", line)
         if not match:
             continue
         indent, dash, value = match.groups()
-        value = value.strip()
-        if not value.startswith(("|", ">")):
-            yield value
-            continue
+        value = (value or "").strip()
         block = []
         key_indent = len(indent) + len(dash or "")
         for following in lines[index + 1:]:
             if following.strip() and len(following) - len(following.lstrip()) <= key_indent:
                 break
             block.append(following)
-        yield "\n".join(block)
-        # Reject styles whose YAML semantics this lightweight scanner does not parse.
-        if not re.fullmatch(r"\|(?:-)?(?:\s+#.*)?", value):
-            raise AssertionError(f"Unsupported run block scalar {value!r} in {path}; use | or |-")
+        first_value = value if value and not value.startswith("#") else next(
+            (item.strip() for item in block if item.strip() and not item.lstrip().startswith("#")), "")
+        if first_value.startswith(("*", "!", "&")):
+            raise AssertionError(f"Unsupported run alias, tag or anchor in {path}: {first_value}")
+        if value.startswith(("|", ">")):
+            yield "\n".join(block)
+            # Reject styles whose YAML semantics this lightweight scanner does not parse.
+            if not re.fullmatch(r"\|(?:-)?(?:\s+#.*)?", value):
+                raise AssertionError(f"Unsupported run block scalar {value!r} in {path}; use | or |-")
+        else:
+            yield "\n".join([value, *block])
+            # Double-quoted YAML can encode expressions with escape sequences.
+            if first_value.startswith('"'):
+                raise AssertionError(f"Unsupported double-quoted run scalar in {path}")
 
 
 class WorkflowScannerTest(unittest.TestCase):
@@ -107,11 +125,63 @@ class WorkflowScannerTest(unittest.TestCase):
                             getattr(WorkflowSecurityTest(name), name)()
                         self.assertIn(expected, str(failure.exception))
 
+    def test_security_checks_reject_unsafe_yaml_constructs(self):
+        publish = workflow("github-publish.yaml")
+        expression = "${{ github.event.pull_request.title }}"
+        shell_check = "test_publish_dispatch_values_do_not_expand_in_shell"
+        action_check = "test_external_actions_are_pinned"
+        permission_check = "test_workflows_use_read_only_permissions"
+        cases = (
+            ("empty run", f"- run:\n    echo {expression}", "", shell_check),
+            ("plain continuation", f"- run: echo\n    {expression}", "", shell_check),
+            ("quoted continuation", f'- run: "echo\n    {expression}"', "", shell_check),
+            ("double quoted run", f'- "run": echo {expression}', "", shell_check),
+            ("single quoted run", f"- 'run': echo {expression}", "", shell_check),
+            ("flow run", f'- {{run: "echo {expression}"}}', "", shell_check),
+            ("quoted uses", '- "uses": attacker/backdoor@main', "", action_check),
+            ("single quoted uses", "- 'uses': attacker/backdoor@main", "", action_check),
+            ("flow uses", '- {uses: attacker/backdoor@main}', "", action_check),
+            ("run alias", '- run: *script', "", shell_check),
+            ("run alias after comment", '- run: # comment\n    *script', "", shell_check),
+            ("run tag", '- run: !script echo', "", shell_check),
+            ("uses alias", '- uses: *action', "", action_check),
+            ("uses tag", '- uses: !action attacker/backdoor@main', "", action_check),
+            ("spaced write", '', 'permissions:\n  contents:  write', permission_check),
+            ("quoted write", '', "permissions:\n  issues: 'write'", permission_check),
+            ("escaped write", '', 'permissions:\n  issues: "wri\\u0074e"', permission_check),
+            ("write all", '', 'permissions: write-all', permission_check),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workflows = root / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "github-publish.yaml").write_text(publish)
+            example = workflows / "example.yml"
+            with patch.dict(globals(), ROOT=root, WORKFLOWS=workflows):
+                for label, step_content, permissions, check in cases:
+                    with self.subTest(case=label):
+                        example.write_text(
+                            "permissions:\n  contents: read\njobs:\n  test:\n"
+                            + textwrap.indent(permissions + "\n", "    ")
+                            + "    steps:\n      - name: Checkout\n"
+                            + "        uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3.6.0\n"
+                            + "        with:\n          persist-credentials: false\n"
+                            + textwrap.indent(step_content + "\n", "      "))
+                        with self.assertRaises(AssertionError) as failure:
+                            getattr(WorkflowSecurityTest(check), check)()
+                        self.assertIn("example.yml", str(failure.exception))
+
     def test_shell_scripts_reads_literal_blocks_and_list_steps(self):
         for style in ("|", "|-", "| # comment", "|- # comment"):
             with self.subTest(style=style):
                 content = f"- run: {style}\n    echo safe\n  env:\n    KEY: value\n- run: echo next\n"
                 self.assertEqual(["    echo safe", "echo next"], list(shell_scripts(content)))
+
+    def test_shell_scripts_rejects_double_quoted_values(self):
+        scripts = shell_scripts('run: "echo safe"', "example.yml")
+        self.assertEqual('"echo safe"', next(scripts))
+        with self.assertRaisesRegex(AssertionError, "double-quoted run scalar in example.yml"):
+            next(scripts)
 
     def test_shell_scripts_rejects_other_block_styles(self):
         for style in (">", ">-", ">+", ">2", ">2-", ">-2", "|+", "|2", "|2-", "|-2"):
@@ -126,10 +196,15 @@ class WorkflowScannerTest(unittest.TestCase):
 class WorkflowSecurityTest(unittest.TestCase):
     def test_external_actions_are_pinned(self):
         for path in yaml_files(ROOT / ".github", recursive=True):
-            for line in path.read_text().splitlines():
-                if not re.match(r"\s*(?:-\s+)?uses:\s*", line):
+            content = path.read_text()
+            check_yaml_constructs(content, path)
+            for line in content.splitlines():
+                match = re.match(r"\s*(?:-\s+)?uses\s*:\s*(.*)", line)
+                if not match:
                     continue
-                ref = line.split("uses:", 1)[1].strip()
+                ref = match.group(1).strip()
+                if ref.startswith(("*", "!", "&")):
+                    raise AssertionError(f"Unsupported uses alias, tag or anchor in {path}: {ref}")
                 if ref.startswith("./"):
                     continue
                 self.assertRegex(ref, r"^[^@\s]+@[0-9a-f]{40} # v[0-9]", str(path))
@@ -149,6 +224,11 @@ class WorkflowSecurityTest(unittest.TestCase):
             self.assertRegex(content, r"(?m)^permissions:\n  contents: read$")
             self.assertNotIn("id-token: write", content, str(path))
             self.assertNotIn("contents: write", content, str(path))
+            self.assertNotRegex(content, r"(?m)^\s*(?:-\s+)?['\"]?[\w-]+['\"]?\s*:\s*"
+                                r"(?:write(?:-all)?|['\"]write(?:-all)?['\"])(?:\s|#|$)", str(path))
+            self.assertNotRegex(content, r"(?m)^\s*permissions\s*:\s*[{\[*!&]", str(path))
+            # Quoted YAML escapes can hide a write grant from textual checks.
+            self.assertNotRegex(content, r'(?m)^[ \t]*(?:-\s+)?[\w-]+[ \t]*:\s*"[^"]*\\', str(path))
 
     def test_release_job_requires_main_and_environment(self):
         content = workflow("github-publish.yaml")
