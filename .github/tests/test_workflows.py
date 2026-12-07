@@ -5,11 +5,17 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 ACTIONS = ROOT / ".github" / "actions"
+
+
+def yaml_files(directory, recursive=False):
+    paths = directory.rglob("*") if recursive else directory.glob("*")
+    return (path for path in paths if path.is_file() and path.suffix in (".yml", ".yaml"))
 
 
 def workflow(name):
@@ -31,29 +37,97 @@ def first_shell_script(content):
     return textwrap.dedent(match.group(1))
 
 
-def shell_scripts(content):
+def shell_scripts(content, path=""):
     lines = content.splitlines()
     for index, line in enumerate(lines):
-        match = re.match(r"^(\s*)run: (.*)$", line)
+        match = re.match(r"^([ ]*)(- +)?run:[ \t]+(.*)$", line)
         if not match:
             continue
-        indent, value = match.groups()
-        if not value.startswith("|"):
+        indent, dash, value = match.groups()
+        value = value.strip()
+        if not value.startswith(("|", ">")):
             yield value
             continue
         block = []
+        key_indent = len(indent) + len(dash or "")
         for following in lines[index + 1:]:
-            if following.strip() and len(following) - len(following.lstrip()) <= len(indent):
+            if following.strip() and len(following) - len(following.lstrip()) <= key_indent:
                 break
             block.append(following)
         yield "\n".join(block)
+        # Reject styles whose YAML semantics this lightweight scanner does not parse.
+        if not re.fullmatch(r"\|(?:-)?(?:\s+#.*)?", value):
+            raise AssertionError(f"Unsupported run block scalar {value!r} in {path}; use | or |-")
+
+
+class WorkflowScannerTest(unittest.TestCase):
+    def test_yaml_files_includes_both_extensions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nested = root / "nested"
+            nested.mkdir()
+            for path in (root / "one.yml", root / "two.yaml", nested / "action.yml",
+                         root / "ignored.txt"):
+                path.touch()
+            self.assertEqual({root / "one.yml", root / "two.yaml"}, set(yaml_files(root)))
+            self.assertEqual({root / "one.yml", root / "two.yaml", nested / "action.yml"},
+                             set(yaml_files(root, recursive=True)))
+
+    def test_security_checks_scan_yml_workflows(self):
+        publish = workflow("github-publish.yaml")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workflows = root / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "github-publish.yaml").write_text(publish)
+            (workflows / "evil.yml").write_text(textwrap.dedent("""\
+                permissions:
+                  contents: write
+                jobs:
+                  test:
+                    steps:
+                      - name: Checkout
+                        uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3.6.0
+                        with:
+                          persist-credentials: true
+                      - uses: attacker/backdoor@main
+                      - run: >-
+                          echo ${{ github.event.pull_request.title }}
+            """))
+            checks = (
+                ("test_external_actions_are_pinned", "attacker/backdoor@main"),
+                ("test_workflows_use_read_only_permissions", "contents: read"),
+                ("test_publish_dispatch_values_do_not_expand_in_shell", "github.event.pull_request.title"),
+                ("test_push_token_is_scoped_to_push_steps", "persist-credentials: false"),
+            )
+            with patch.dict(globals(), ROOT=root, WORKFLOWS=workflows):
+                for name, expected in checks:
+                    with self.subTest(check=name):
+                        with self.assertRaises(AssertionError) as failure:
+                            getattr(WorkflowSecurityTest(name), name)()
+                        self.assertIn(expected, str(failure.exception))
+
+    def test_shell_scripts_reads_literal_blocks_and_list_steps(self):
+        for style in ("|", "|-", "| # comment", "|- # comment"):
+            with self.subTest(style=style):
+                content = f"- run: {style}\n    echo safe\n  env:\n    KEY: value\n- run: echo next\n"
+                self.assertEqual(["    echo safe", "echo next"], list(shell_scripts(content)))
+
+    def test_shell_scripts_rejects_other_block_styles(self):
+        for style in (">", ">-", ">+", ">2", ">2-", ">-2", "|+", "|2", "|2-", "|-2"):
+            with self.subTest(style=style):
+                content = f"  run: {style} # comment\n    echo ${{{{ github.event.pull_request.title }}}}\n"
+                scripts = shell_scripts(content, "example.yml")
+                self.assertIn("${{ github.event.pull_request.title }}", next(scripts))
+                with self.assertRaisesRegex(AssertionError, "Unsupported run block scalar"):
+                    next(scripts)
 
 
 class WorkflowSecurityTest(unittest.TestCase):
     def test_external_actions_are_pinned(self):
-        for path in (ROOT / ".github").rglob("*.yaml"):
+        for path in yaml_files(ROOT / ".github", recursive=True):
             for line in path.read_text().splitlines():
-                if not re.match(r"\s*uses:\s*", line):
+                if not re.match(r"\s*(?:-\s+)?uses:\s*", line):
                     continue
                 ref = line.split("uses:", 1)[1].strip()
                 if ref.startswith("./"):
@@ -70,7 +144,7 @@ class WorkflowSecurityTest(unittest.TestCase):
             self.assertNotIn("rp.unitOnly", content, name)
 
     def test_workflows_use_read_only_permissions(self):
-        for path in WORKFLOWS.glob("*.yaml"):
+        for path in yaml_files(WORKFLOWS):
             content = path.read_text()
             self.assertRegex(content, r"(?m)^permissions:\n  contents: read$")
             self.assertNotIn("id-token: write", content, str(path))
@@ -92,8 +166,8 @@ class WorkflowSecurityTest(unittest.TestCase):
             self.assertIn('\":$MODULE:markNextVersion\"', script)
             self.assertIn("MODULE: ${{ inputs.module }}", body)
             self.assertIn("INCREMENT: ${{ inputs.increment }}", body)
-        for path in (ROOT / ".github").rglob("*.yaml"):
-            for script in shell_scripts(path.read_text()):
+        for path in yaml_files(ROOT / ".github", recursive=True):
+            for script in shell_scripts(path.read_text(), path):
                 self.assertNotIn("${{", script, str(path))
 
     def test_gradle_distribution_has_sha256_checksum(self):
@@ -114,7 +188,7 @@ class WorkflowSecurityTest(unittest.TestCase):
         self.assertIn("./.github/actions/gradle-build-and-publish", action("for-module-in-group"))
 
     def test_push_token_is_scoped_to_push_steps(self):
-        for path in WORKFLOWS.glob("*.yaml"):
+        for path in yaml_files(WORKFLOWS):
             content = path.read_text()
             checkouts = [item for item in re.split(r"(?m)^      - name:", content)
                          if "uses: actions/checkout@" in item]
