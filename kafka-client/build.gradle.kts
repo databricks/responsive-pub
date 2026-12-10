@@ -98,6 +98,23 @@ dependencies {
     implementation(libs.bundles.otel)
     implementation(libs.guava)
 
+    // Pin transitive dependencies to versions with known CVEs fixed. Gradle publishes these
+    // platforms and constraints to the POM's <dependencyManagement>, so Maven-style resolution
+    // (including SCA scans of the published POM) picks up the fixed versions as well.
+    implementation(platform(libs.jackson.bom))
+    implementation(platform(libs.netty.bom))
+    implementation(platform(libs.grpc.bom))
+    implementation(platform(libs.protobuf.bom))
+    implementation(platform(libs.otel.bom))
+    constraints {
+        implementation(libs.lz4.java) {
+            because("CVE-2025-66566, CVE-2026-59949, CVE-2026-106449 to CVE-2026-106453")
+        }
+        implementation(libs.snappy.java) {
+            because("CVE-2026-93451, CVE-2026-108106, CVE-2026-116590")
+        }
+    }
+
     testImplementation(libs.kafka.clients) {
         artifact {
             classifier = "test"

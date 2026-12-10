@@ -41,17 +41,20 @@ dependencyResolutionManagement {
 
     versionCatalogs {
         create("libs") {
-            version("jackson", "2.15.2")
-            version("kafka", "4.0.0")
+            version("jackson", "2.18.11")
+            version("kafka", "4.0.2")
             version("scylla", "4.15.0.0")
             version("javaoperatorsdk", "4.9.6")
             version("grpc", "1.69.1")
             version("protobuf-java", "3.25.5")
+            version("netty", "4.1.137.Final")
+            version("otel", "1.67.0")
             version("slf4j", "1.7.5")
             version("log4j2", "2.20.0")
             version("fabric8", "6.13.4")
 
             library("jackson", "com.fasterxml.jackson.datatype", "jackson-datatype-jdk8").versionRef("jackson")
+            library("jackson-bom", "com.fasterxml.jackson", "jackson-bom").versionRef("jackson")
 
             library("kafka-clients", "org.apache.kafka", "kafka-clients").versionRef("kafka")
             library("kafka-streams", "org.apache.kafka", "kafka-streams").versionRef("kafka")
@@ -65,6 +68,7 @@ dependencyResolutionManagement {
 
             library("javaoperatorsdk", "io.javaoperatorsdk", "operator-framework").versionRef("javaoperatorsdk")
 
+            library("grpc-bom", "io.grpc", "grpc-bom").versionRef("grpc")
             library("grpc-netty", "io.grpc", "grpc-netty").versionRef("grpc")
             library("grpc-protobuf", "io.grpc", "grpc-protobuf").versionRef("grpc")
             library("grpc-stub", "io.grpc", "grpc-stub").versionRef("grpc")
@@ -73,10 +77,16 @@ dependencyResolutionManagement {
             library("javax-annotation-api", "javax.annotation", "javax.annotation-api").version("1.3.1")
             bundle("grpc", listOf("grpc-netty", "grpc-protobuf", "grpc-stub", "javax-annotation-api"))
 
+            library("protobuf-bom", "com.google.protobuf", "protobuf-bom").versionRef("protobuf-java")
             library("protobuf-java-util", "com.google.protobuf", "protobuf-java-util").versionRef("protobuf-java")
             library("crd-generator-atp", "io.fabric8", "crd-generator-apt").versionRef("fabric8")
 
-            library("guava", "com.google.guava:guava:32.1.3-jre")
+            library("guava", "com.google.guava:guava:33.7.2-jre")
+
+            // transitive dependencies pinned to fixed versions for known CVEs
+            library("netty-bom", "io.netty", "netty-bom").versionRef("netty")
+            library("lz4-java", "at.yawk.lz4:lz4-java:1.11.4")
+            library("snappy-java", "org.xerial.snappy:snappy-java:1.1.10.9")
 
             library("commons-cli", "commons-cli:commons-cli:1.5.0")
             library("commons-beanutils", "commons-beanutils:commons-beanutils:1.9.4")
@@ -85,11 +95,12 @@ dependencyResolutionManagement {
 
             library("slf4j-api", "org.slf4j", "slf4j-api").versionRef("slf4j")
 
-            library("otel-api", "io.opentelemetry:opentelemetry-api:1.32.0");
-            library("otel-sdk", "io.opentelemetry:opentelemetry-sdk:1.32.0");
-            library("otel-sdk-metrics", "io.opentelemetry:opentelemetry-sdk-metrics:1.32.0");
-            library("otel-exporter-logging", "io.opentelemetry:opentelemetry-exporter-logging:1.32.0");
-            library("otel-exporter-otlp", "io.opentelemetry:opentelemetry-exporter-otlp:1.32.0");
+            library("otel-bom", "io.opentelemetry", "opentelemetry-bom").versionRef("otel")
+            library("otel-api", "io.opentelemetry", "opentelemetry-api").versionRef("otel");
+            library("otel-sdk", "io.opentelemetry", "opentelemetry-sdk").versionRef("otel");
+            library("otel-sdk-metrics", "io.opentelemetry", "opentelemetry-sdk-metrics").versionRef("otel");
+            library("otel-exporter-logging", "io.opentelemetry", "opentelemetry-exporter-logging").versionRef("otel");
+            library("otel-exporter-otlp", "io.opentelemetry", "opentelemetry-exporter-otlp").versionRef("otel");
             library("otel-jmx", "io.opentelemetry.instrumentation:opentelemetry-jmx-metrics:1.32.0-alpha")
             library("otel-resource", "io.opentelemetry.instrumentation:opentelemetry-resources:1.32.0-alpha")
             bundle("otel", listOf(

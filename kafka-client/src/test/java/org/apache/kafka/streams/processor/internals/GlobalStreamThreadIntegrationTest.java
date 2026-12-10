@@ -332,7 +332,7 @@ public class GlobalStreamThreadIntegrationTest {
         globalConsumer,
         new StateDirectory(config, time, true, false),
         0,
-        new StreamsMetricsImpl(new Metrics(), name + "-client", StreamsConfig.METRICS_LATEST, time),
+        new StreamsMetricsImpl(new Metrics(), name + "-client", time),
         time,
         name + "-global-thread" + i,
         restoreListener,
